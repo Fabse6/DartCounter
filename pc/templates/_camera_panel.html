@@ -23,10 +23,7 @@
     .dc-dart.dc-empty { color: #666; border-style: dashed; }
     .dc-dart.dc-edited { border-color: var(--warn); }
     .dc-dart.dc-ignored { opacity: 0.4; text-decoration: line-through; }
-    .dc-dart.dc-uncertain { border: 2px dashed var(--warn); }
-    .dc-dart.dc-uncertain small { color: var(--warn); }
-    .dc-dart.dc-pull { border: 2px solid var(--accent); box-shadow: 0 0 0 3px rgba(0,0,0,0.2), 0 0 14px var(--accent); }
-    .dc-dart.dc-pulled { opacity: 0.6; }
+    .dc-switches { display: flex; gap: 16px; flex-wrap: wrap; }
     .dc-info { margin-top: 12px; font-size: 0.95rem; min-height: 1.3em; }
     .dc-info.dc-alert { color: var(--warn); font-weight: 600; }
     .dc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -52,11 +49,18 @@
             <div class="dc-title">📷 Kamera</div>
             <div class="dc-status" id="dcStatus">Verbinde …</div>
         </div>
-        <label class="dc-switch">
-            <input type="checkbox" id="dcToggle">
-            <span class="dc-slider"></span>
-            <span>Kamera an/aus</span>
-        </label>
+        <div class="dc-switches">
+            <label class="dc-switch">
+                <input type="checkbox" id="dcVoice">
+                <span class="dc-slider"></span>
+                <span>Ansage</span>
+            </label>
+            <label class="dc-switch">
+                <input type="checkbox" id="dcToggle">
+                <span class="dc-slider"></span>
+                <span>Kamera an/aus</span>
+            </label>
+        </div>
     </div>
     <div id="dcBody" hidden>
         <div class="dc-darts" id="dcDarts"></div>
@@ -162,14 +166,6 @@
                 label.textContent = dart.label;
                 sub.textContent = dart.source === "edited" ? `${dart.score} · korrigiert` : `${dart.score}`;
                 if (dart.source === "edited") btn.classList.add("dc-edited");
-                if (dart.uncertain && dart.source !== "edited") {
-                    label.textContent = dart.label + "?";
-                    sub.textContent = `${dart.score} · unsicher`;
-                    btn.classList.add("dc-uncertain");
-                }
-                if (dart.remeasured && dart.source !== "edited") sub.textContent = `${dart.score} · nachgemessen`;
-                if (s.pull_hint && s.pull_hint.pull.includes(i)) { btn.classList.add("dc-pull"); sub.textContent = "zuerst ziehen"; }
-                else if (dart.pulled) btn.classList.add("dc-pulled");
                 if (i >= s.counting_darts) { btn.classList.add("dc-ignored"); sub.textContent = "zählt nicht"; }
                 btn.onclick = () => openPicker(i, dart);
             } else {
@@ -185,15 +181,8 @@
 
         const info = document.getElementById("dcInfo");
         info.className = "dc-info";
-        const hint = s.pull_hint;
         if (!s.playable) {
             info.textContent = "Gerade keine Eingabe möglich.";
-        } else if (hint) {
-            const check = `Pfeil ${hint.check + 1}`;
-            info.textContent = hint.pull.length
-                ? `${check} ist evtl. verdeckt: bitte zuerst ${hint.pull.map(i => "Pfeil " + (i + 1)).join(" und ")} ziehen, dann wird ${check} nachgemessen.`
-                : `${check} ist unsicher – bitte prüfen (antippen zum Korrigieren).`;
-            info.classList.add("dc-alert");
         } else if (s.complete && REASONS[s.reason]) {
             info.textContent = REASONS[s.reason];
             info.classList.add("dc-alert");
@@ -205,6 +194,7 @@
             if (s.mode === "501" && s.remaining !== undefined) line += ` · Rest ${s.remaining - s.visit_total}`;
             info.textContent = line;
         }
+        announce(s);
         document.getElementById("dcCommit").disabled = !s.playable;
         document.getElementById("dcClear").disabled = s.darts.length === 0;
         document.getElementById("dcReopen").hidden = !s.can_reopen;
@@ -216,6 +206,26 @@
                 window.location.href = "/dart";
             }, 1500);
         }
+    }
+
+    // ---- Ansage der Aufnahme-Summe (nach dem 3. Pfeil, Bust oder Checkout; nach Korrektur erneut)
+    const voiceToggle = document.getElementById("dcVoice");
+    voiceToggle.checked = localStorage.getItem("dcVoice") !== "0";
+    voiceToggle.onchange = () => localStorage.setItem("dcVoice", voiceToggle.checked ? "1" : "0");
+    const voiceAudio = new Audio();
+    let lastAnnounced = null;
+    let voiceReady = false;
+    setTimeout(() => { voiceReady = true; }, 1500);
+
+    function announce(s) {
+        if (!s.enabled || !s.complete || !s.darts.length) { lastAnnounced = null; return; }
+        const key = s.reason === "bust" ? "bust" : String(Math.max(0, Math.min(180, s.visit_total)));
+        const visit = `${s.player}|${s.darts.map(d => d.label).join(",")}|${key}`;
+        if (visit === lastAnnounced) return;
+        lastAnnounced = visit;
+        if (!voiceToggle.checked || !voiceReady) return;  // beim Öffnen der Seite nicht ansagen
+        voiceAudio.src = `/api/voice/${key}.wav`;
+        voiceAudio.play().catch(() => {});
     }
 
     // ---- Feldauswahl

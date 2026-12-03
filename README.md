@@ -67,10 +67,9 @@ bleiben die letzten 1500 (`DARTCAM_RECORD_KEEP`).
    `tools/tipnet`) verfeinert die Spitze.
 5. Pfeileziehen wird erkannt, wenn die Scheibe wieder wie leer aussieht. Einzeln gezogene
    Pfeile werden als „gezogen“ erkannt (nicht als neuer Wurf).
-6. Verdeckte Pfeile: Liegt die Spitze eines neuen Pfeils dicht an einem steckenden Pfeil oder
-   ist das Netz unsicher, wird er mit „?“ markiert. Nach der Aufnahme kommt die Aufforderung,
-   zuerst den verdeckenden Pfeil zu ziehen. Danach wird der Pfeil ohne Verdeckung nachgemessen
-   und der Wert übernommen (außer er wurde schon von Hand korrigiert).
+6. Ansage: Nach dem 3. Pfeil (bzw. Bust/Checkout) wird die Summe der Aufnahme angesagt, nach
+   einer Korrektur erneut. Offline mit Piper (`piper-tts`, Stimme `de_DE-thorsten-high`, wird
+   beim ersten Start nach `pc/data/voice/` geladen). Schalter „Ansage“ im Kamera-Feld.
 
 ### Tests
 

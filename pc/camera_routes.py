@@ -20,9 +20,10 @@ import urllib.parse
 import urllib.request
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+import voice
 from camera_bridge import CameraBridge
 
 SERVICE_URL = os.getenv("DARTCAM_URL", "http://127.0.0.1:8001").rstrip("/")
@@ -57,6 +58,8 @@ def create_camera_router(game, templates, game_clients: set) -> APIRouter:
     router = APIRouter()
     bridge = CameraBridge(game, feature_enabled=FEATURE_ENABLED)
     camera_clients: set[WebSocket] = set()
+    if FEATURE_ENABLED:
+        voice.prepare_in_background()
 
     async def broadcast(clients, payload):
         for client in list(clients):
@@ -104,6 +107,13 @@ def create_camera_router(game, templates, game_clients: set) -> APIRouter:
         if event.get("type") != "status" or state or previous_online != bridge.service_online():
             await broadcast_camera()
         return {"status": "ok"}
+
+    @router.get("/api/voice/{key}.wav")
+    async def voice_clip(key: str):
+        path = await run_in_threadpool(voice.clip, key)
+        if path is None:
+            raise HTTPException(404, "Keine Ansage verfügbar.")
+        return FileResponse(path, media_type="audio/wav")
 
     @router.get("/api/camera/status")
     async def camera_status(full: int = 0):
