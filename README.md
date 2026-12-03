@@ -68,7 +68,7 @@ bleiben die letzten 1500 (`DARTCAM_RECORD_KEEP`).
 5. Pfeileziehen wird erkannt, wenn die Scheibe wieder wie leer aussieht. Einzeln gezogene
    Pfeile werden als „gezogen“ erkannt (nicht als neuer Wurf).
 6. Ansage: Nach dem 3. Pfeil (bzw. Bust/Checkout) wird die Summe der Aufnahme angesagt, nach
-   einer Korrektur erneut. Offline mit Piper (`piper-tts`, Stimme `de_DE-thorsten-high`, wird
+   einer Korrektur erneut. Offline mit Piper (`piper-tts`, Stimme `en_US-ryan-high`, englisch wie ein Caller, wird
    beim ersten Start nach `pc/data/voice/` geladen). Schalter „Ansage“ im Kamera-Feld.
 
 ### Tests

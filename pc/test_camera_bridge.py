@@ -193,7 +193,8 @@ class TestVoice(unittest.TestCase):
         import voice
         self.assertIsNone(voice.clip("181"))
         self.assertIsNone(voice.clip("../x"))
-        self.assertEqual(voice.TEXTS["180"], "Hundertachtzig!")
+        self.assertEqual(voice.TEXTS["140"], "One hundred and forty!")
+        self.assertEqual(voice.TEXTS["57"], "Fifty-seven!")
         self.assertIn("bust", voice.TEXTS)
 
 
