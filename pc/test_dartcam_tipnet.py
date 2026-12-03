@@ -112,11 +112,11 @@ class TestDetectorIntegration(unittest.TestCase):
         self.assertEqual(dart["label"], "T20")
         self.assertIn("unsicher", detector.last_detection["tip_source"])
 
-    def test_net_point_off_the_dart_is_ignored(self):
-        net = FakeNet(self.mm_to_px(0, -103), 0.9)  # Netz zeigt auf leere Scheibe
-        dart, detector = self.run_throw(net, mark_net_point=False)
+    def test_net_beyond_the_board_needs_classic_agreement(self):
+        net = FakeNet(self.mm_to_px(0, -185), 0.9)  # Netz schießt über die Scheibe hinaus
+        dart, detector = self.run_throw(net)
         self.assertEqual(dart["label"], "T20")
-        self.assertIn("neben dem Pfeil", detector.last_detection["tip_source"])
+        self.assertIn("außerhalb", detector.last_detection["tip_source"])
 
     def test_without_net_classic(self):
         dart, _ = self.run_throw(None)

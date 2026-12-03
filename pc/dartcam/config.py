@@ -74,7 +74,7 @@ FIELDS = [
     {"key": "ml_tip", "default": "an", "type": "select", "options": ["an", "aus"],
      "label": "Spitze per neuronalem Netz", "help": "TipNet (dartcam/models/tipnet.onnx) verfeinert die Spitze. "
                                                     "Ohne Modelldatei wird automatisch klassisch gerechnet."},
-    {"key": "ml_min_confidence", "default": 0.3, "type": "float", "min": 0.0, "max": 1.0, "step": 0.05,
+    {"key": "ml_min_confidence", "default": 0.2, "type": "float", "min": 0.0, "max": 1.0, "step": 0.05,
      "label": "Netz: Mindest-Sicherheit", "help": "Ist das Netz unsicherer, gilt die klassische Spitze."},
     {"key": "takeout_motion", "default": 0.05, "type": "float", "min": 0.0, "max": 1.0, "step": 0.005,
      "label": "Takeout-Bewegung (Anteil)", "help": "So große Bewegung (Hand vor der Scheibe) "
