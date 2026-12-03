@@ -101,6 +101,71 @@ class TestDartDetector(unittest.TestCase):
         events = self.throw(detector, with_dart(board, (0, -166)))
         self.assertEqual([e["label"] for e in events], ["D3"])
 
+    def test_hidden_tip_is_remeasured_after_pulling_the_covering_dart(self):
+        detector = self.make_detector()
+        board = empty_board()
+        self.feed(detector, board, 5)
+
+        def flight(frame):  # Pfeil A: großer Flight genau über der späteren Spitze von B
+            out = with_dart(frame, (-40, 60), direction=(0.6, 0.8), length_mm=60)
+            cv2.rectangle(out, mm_to_px(-15, 117), mm_to_px(15, 95), (160, 40, 20), -1)
+            return out
+
+        a_events = self.throw(detector, flight(board))
+        self.assertEqual([e["type"] for e in a_events], ["dart"])
+        self.assertFalse(a_events[0]["uncertain"])
+
+        # B steckt im T20, die Spitze liegt aber unter dem Flight von A
+        hidden = flight(with_dart(board, (0, 103)))
+        b_events = self.throw(detector, hidden)
+        self.assertEqual(len(b_events), 1)
+        b = b_events[0]
+        self.assertTrue(b["uncertain"])
+        self.assertEqual(b["occluders"], [a_events[0]["dart_id"]])
+        self.assertNotEqual(b["label"], "T20")  # verdeckt: zu weit hinten gemessen
+
+        # A ziehen (Hand davor, dann ruhig): B ist frei sichtbar und wird nachgemessen
+        hand = hidden.copy()
+        cv2.rectangle(hand, (250, 100), (550, 400), (20, 20, 20), -1)
+        events = self.feed(detector, hand, 1) + self.feed(detector, with_dart(board, (0, 103)), 6)
+        self.assertEqual([e["type"] for e in events], ["removed"])
+        self.assertEqual(events[0]["dart_id"], a_events[0]["dart_id"])
+        self.assertEqual([(r["dart_id"], r["label"]) for r in events[0]["remeasured"]], [(b["dart_id"], "T20")])
+        self.assertEqual(detector.darts_in_board, 1)
+
+        # Letzten Pfeil ziehen: normaler Takeout
+        events = self.feed(detector, hand, 1) + self.feed(detector, board, 6)
+        self.assertEqual([e["type"] for e in events], ["takeout"])
+        self.assertEqual(detector.board_darts, [])
+
+    def test_pulling_one_of_several_darts_is_not_a_new_dart(self):
+        detector = self.make_detector()
+        board = empty_board()
+        self.feed(detector, board, 5)
+        one = with_dart(board, (0, 103))
+        two = with_dart(one, (-60, 0))
+        self.throw(detector, one)
+        self.throw(detector, two)
+        events = self.feed(detector, with_dart(board, (-60, 0)), 6)  # erster Pfeil gezogen
+        self.assertEqual([e["type"] for e in events], ["removed"])
+        self.assertEqual(detector.darts_in_board, 1)
+        events = self.throw(detector, with_dart(with_dart(board, (-60, 0)), (40, 0)))
+        self.assertEqual([e["label"] for e in events], ["S6"])
+
+    def test_pulling_all_darts_at_once_is_a_takeout(self):
+        detector = self.make_detector()
+        board = empty_board()
+        self.feed(detector, board, 5)
+        big = with_dart(board, (40, 0))
+        cv2.rectangle(big, mm_to_px(30, 60), mm_to_px(70, 20), (160, 40, 20), -1)
+        self.throw(detector, big)
+        self.throw(detector, with_dart(big, (-60, 0)))
+        hand = board.copy()
+        cv2.rectangle(hand, (150, 150), (650, 650), (20, 20, 20), -1)
+        events = self.feed(detector, hand, 1) + self.feed(detector, board, 6)
+        self.assertEqual([e["type"] for e in events], ["takeout"])
+        self.assertEqual(detector.darts_in_board, 0)
+
     def test_noise_is_ignored(self):
         detector = self.make_detector()
         board = empty_board()

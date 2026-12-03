@@ -65,7 +65,12 @@ bleiben die letzten 1500 (`DARTCAM_RECORD_KEEP`).
 3. Spitze = Ende Richtung Fluchtpunkt der Scheibennormalen (aus der Kalibrierung berechnet).
 4. TipNet (`dartcam/models/tipnet.onnx`, mit synthetischen Bildern trainiert, siehe
    `tools/tipnet`) verfeinert die Spitze.
-5. Pfeileziehen wird erkannt, wenn die Scheibe wieder wie leer aussieht.
+5. Pfeileziehen wird erkannt, wenn die Scheibe wieder wie leer aussieht. Einzeln gezogene
+   Pfeile werden als „gezogen“ erkannt (nicht als neuer Wurf).
+6. Verdeckte Pfeile: Liegt die Spitze eines neuen Pfeils dicht an einem steckenden Pfeil oder
+   ist das Netz unsicher, wird er mit „?“ markiert. Nach der Aufnahme kommt die Aufforderung,
+   zuerst den verdeckenden Pfeil zu ziehen. Danach wird der Pfeil ohne Verdeckung nachgemessen
+   und der Wert übernommen (außer er wurde schon von Hand korrigiert).
 
 ### Tests
 

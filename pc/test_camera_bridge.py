@@ -172,6 +172,54 @@ class TestCameraBridge501(unittest.TestCase):
         self.assertTrue(self.bridge.snapshot()["service_online"])
 
 
+class TestHiddenDarts(unittest.TestCase):
+    def setUp(self):
+        self.game = new_game()
+        self.bridge = CameraBridge(self.game)
+        self.bridge.set_enabled(True)
+
+    def throw(self, number, mult, dart_id, uncertain=False, occluders=()):
+        self.bridge.handle_event({"type": "dart", "number": number, "multiplier": mult, "dart_id": dart_id,
+                                  "uncertain": uncertain, "occluders": list(occluders)})
+
+    def test_hint_after_visit_and_remeasured_value_is_used(self):
+        self.throw(20, 1, 7)
+        self.throw(5, 1, 8, uncertain=True, occluders=[7])
+        self.assertIsNone(self.bridge.snapshot()["pull_hint"])  # Aufnahme noch nicht fertig
+        self.throw(1, 1, 9)
+        self.assertEqual(self.bridge.snapshot()["pull_hint"], {"check": 1, "pull": [0]})
+
+        state = self.bridge.handle_event({"type": "removed", "dart_id": 7,
+                                          "remeasured": [{"dart_id": 8, "number": 20, "multiplier": 3}]})
+        self.assertIsNone(state)  # gezogen heißt noch nicht eingetragen
+        snap = self.bridge.snapshot()
+        self.assertIsNone(snap["pull_hint"])
+        self.assertEqual(snap["darts"][1]["label"], "T20")
+        self.assertTrue(snap["darts"][1]["remeasured"])
+        self.assertEqual(snap["visit_total"], 20 + 60 + 1)
+
+        self.bridge.handle_event({"type": "takeout"})
+        self.assertEqual(self.game.active_players[0]["score"], 501 - 81)
+
+    def test_manual_correction_wins_over_remeasure(self):
+        self.throw(20, 1, 1)
+        self.throw(5, 1, 2, uncertain=True, occluders=[1])
+        self.throw(1, 1, 3)
+        self.bridge.edit(1, 20, 1)
+        self.assertIsNone(self.bridge.snapshot()["pull_hint"])
+        self.bridge.handle_event({"type": "removed", "dart_id": 1,
+                                  "remeasured": [{"dart_id": 2, "number": 20, "multiplier": 3}]})
+        self.assertEqual(self.bridge.darts[1]["label"], "S20")
+
+    def test_unresolved_clears_hint(self):
+        self.throw(20, 1, 1)
+        self.throw(5, 1, 2, uncertain=True, occluders=[1])
+        self.throw(1, 1, 3)
+        self.bridge.handle_event({"type": "removed", "dart_id": 1, "remeasured": [], "unresolved": [2]})
+        self.assertIsNone(self.bridge.snapshot()["pull_hint"])
+        self.assertEqual(self.bridge.darts[1]["label"], "S5")
+
+
 class TestCameraBridgeCricket(unittest.TestCase):
     def test_cricket_visit(self):
         game = new_game("cricket")

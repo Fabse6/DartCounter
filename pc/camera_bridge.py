@@ -9,6 +9,11 @@ Eingabe:  501 -> game.update_score(summe) (+ game.confirm_checkout(n))
 Eingetragen wird beim Takeout (Pfeile ziehen) oder per Knopf. Ist die Aufnahme
 vorher vorbei (3 Pfeile, Bust, Checkout), werden weitere Pfeile bis dahin ignoriert.
 
+Verdeckte Pfeile: Meldet die Erkennung einen Pfeil als unsicher (Spitze evtl. unter einem
+anderen Pfeil), fordert die Oberfläche nach der Aufnahme auf, zuerst den verdeckenden Pfeil
+zu ziehen. Danach misst die Erkennung nach ("removed"-Ereignis) und der Wert wird übernommen,
+sofern er nicht schon von Hand korrigiert wurde.
+
 Kein Import von OpenCV/numpy: die App läuft auch ohne Kamera-Paket.
 """
 
@@ -104,6 +109,7 @@ class CameraBridge:
             "counting_darts": used,
             "visit_total": total,
             "can_reopen": self.last_commit is not None and self.last_commit["key"] == self._key(),
+            "pull_hint": self.pull_hint() if (complete or self.closed_by_reopen) else None,
             "winner": self.last_winner if self._game_over() else None,
         }
         if g.mode == "501" and g.active_players:
@@ -122,13 +128,19 @@ class CameraBridge:
         self.update_service_status(event.get("status"))
         kind = event.get("type")
         if kind == "dart":
-            self.add_detected_dart(event.get("number"), event.get("multiplier"), event.get("record"))
+            self.add_detected_dart(event.get("number"), event.get("multiplier"), event.get("record"),
+                                   dart_id=event.get("dart_id"), uncertain=bool(event.get("uncertain")),
+                                   occluders=event.get("occluders") or [])
+            return None
+        if kind == "removed":
+            self.handle_removed(event)
             return None
         if kind == "takeout":
             return self.handle_takeout()
         return None
 
-    def add_detected_dart(self, number, multiplier, record=None) -> bool:
+    def add_detected_dart(self, number, multiplier, record=None, dart_id=None, uncertain=False,
+                          occluders=()) -> bool:
         self._sync()
         if not (self.feature_enabled and self.enabled and self.playable()):
             return False
@@ -139,8 +151,42 @@ class CameraBridge:
             dart = make_segment(number, multiplier)
         except (TypeError, ValueError):
             return False
-        self.darts.append({**dart, "source": "camera", "record": record, "detected": dart["label"]})
+        self.darts.append({**dart, "source": "camera", "record": record, "detected": dart["label"],
+                           "dart_id": dart_id, "uncertain": bool(uncertain), "occluders": list(occluders)})
         return True
+
+    def handle_removed(self, event: dict):
+        """Ein einzelner Pfeil wurde gezogen; verdeckte Pfeile wurden ggf. nachgemessen."""
+        self._sync()
+        by_id = {d.get("dart_id"): d for d in self.darts if d.get("dart_id") is not None}
+        removed = by_id.get(event.get("dart_id"))
+        if removed is not None:
+            removed["pulled"] = True
+            removed["uncertain"] = False
+        for result in event.get("remeasured") or []:
+            dart = by_id.get(result.get("dart_id"))
+            if dart is None or dart.get("source") != "camera":
+                continue  # von Hand korrigiert: Hand gewinnt
+            try:
+                value = make_segment(result.get("number"), result.get("multiplier"))
+            except (TypeError, ValueError):
+                continue
+            dart.update(value)
+            dart["uncertain"] = False
+            dart["remeasured"] = True
+        for dart_id in event.get("unresolved") or []:
+            if dart_id in by_id:
+                by_id[dart_id]["uncertain"] = False
+
+    def pull_hint(self):
+        """Welcher Pfeil soll zuerst gezogen werden? {"check": i, "pull": [j, ...]} (Indizes) oder None."""
+        for index, dart in enumerate(self.darts):
+            if not dart.get("uncertain") or dart.get("source") != "camera":
+                continue
+            pull = [i for i, other in enumerate(self.darts)
+                    if other.get("dart_id") in dart.get("occluders", []) and not other.get("pulled")]
+            return {"check": index, "pull": pull}
+        return None
 
     def handle_takeout(self):
         self._sync()
@@ -165,7 +211,8 @@ class CameraBridge:
             old = self.darts[index]
             # Bild und ursprüngliche Erkennung behalten: daraus wird beim Eintragen ein Trainings-Label
             self.darts[index] = {**dart, "source": "edited", "record": old.get("record"),
-                                 "detected": old.get("detected")}
+                                 "detected": old.get("detected"), "dart_id": old.get("dart_id"),
+                                 "pulled": old.get("pulled", False)}
         elif index == len(self.darts) and len(self.darts) < 3:
             self.darts.append({**dart, "source": "edited", "record": None, "detected": None})
         else:

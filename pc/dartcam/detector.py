@@ -48,6 +48,7 @@ class DartDetector:
         self.board_area = 1     # Pixel der Scheibe (ohne erweiterten Suchbereich)
         self.frame_size = None  # (Breite, Höhe) des zuletzt verarbeiteten Bilds
         self._foot = None
+        self._next_dart_id = 1
         self.set_homography(homography)
         self.reset()
         self.last_pair = None           # (Referenz, Bild) der letzten Auswertung
@@ -79,6 +80,8 @@ class DartDetector:
         self.reference = None
         self.reference_color = None  # Farbbild zur Referenz, für die Suche nach dünnen Schäften
         self.empty_reference = None
+        self.empty_reference_color = None
+        self.board_darts = []  # steckende Pfeile: Lage, Bild davor, unsicher? (für Nachmessen)
         self.previous = None
         self.moving = False
         self.calm_count = 0
@@ -129,6 +132,10 @@ class DartDetector:
     def _set_reference(self, gray, frame):
         self.reference = gray
         self.reference_color = self._soften(frame)
+
+    def _set_empty(self, gray, frame):
+        self.empty_reference = gray
+        self.empty_reference_color = self._soften(frame)
 
     ALIGN_SCALE = 0.25      # Ausrichtung auf verkleinertem Bild (schnell, trotzdem Subpixel)
     ALIGN_MAX_SHIFT = 25.0  # px; mehr ist kein Wackeln mehr, dann lieber nichts tun
@@ -200,6 +207,8 @@ class DartDetector:
             warp_empty = self._align_warp(self.empty_reference, gray)
             if warp_empty is not None:
                 self.empty_reference = self._warp(self.empty_reference, warp_empty)
+                if self.empty_reference_color is not None:
+                    self.empty_reference_color = self._warp(self.empty_reference_color, warp_empty)
         return shift
 
     @staticmethod
@@ -265,7 +274,7 @@ class DartDetector:
         if self.reference is None or self.reference.shape != gray.shape:
             self.reset()
             self._set_reference(gray, frame)
-            self.empty_reference = gray
+            self._set_empty(gray, frame)
             self.previous = gray
             return []
 
@@ -289,7 +298,7 @@ class DartDetector:
                 if drift < int(self.cfg["min_dart_area"]):
                     self._set_reference(gray, frame)
                     if self.darts_in_board == 0:
-                        self.empty_reference = gray
+                        self._set_empty(gray, frame)
             return []
         if self.calm_count < int(self.cfg["calm_frames"]):
             return []
@@ -311,18 +320,18 @@ class DartDetector:
             # (Nur Bewegung reicht nicht: Ein Einschlag schüttelt die Kamera oft kräftig.)
             since_reference = cv2.countNonZero(self._clean(self._diff_mask(gray, self.reference, mask)))
             info["since_reference_area"] = since_reference
-            pulled = empty_area <= int(self.cfg["takeout_empty_area"]) or (
-                motion_peak >= float(self.cfg["takeout_motion"]) and empty_area < 0.5 * since_reference)
-            if pulled:
-                self._set_reference(gray, frame)
-                self.empty_reference = gray
-                self.darts_in_board = 0
-                info.update(result="takeout")
-                self._remember(frame, info)
-                return [{"type": "takeout"}]
+            if empty_area <= int(self.cfg["takeout_empty_area"]):
+                return self._takeout(frame, gray, info)
+            # Nur ein Pfeil gezogen (die anderen stecken noch)? Dann verdeckte Pfeile nachmessen.
+            removal = self._detect_removal(frame, gray, mask, info)
+            if removal is not None:
+                return removal
+            if motion_peak >= float(self.cfg["takeout_motion"]) and empty_area < 0.5 * since_reference:
+                return self._takeout(frame, gray, info)
 
         # --- Neuer Pfeil?
         reference_color = self.reference_color
+        before_gray = self.reference
         found = self.locate(frame, gray, self.reference, reference_color, mask)
         changed, contour, area = found["changed"], found["contour"], found["area"]
         info["changed_area"] = changed
@@ -334,13 +343,13 @@ class DartDetector:
 
         if area < int(self.cfg["min_dart_area"]):
             if self.darts_in_board == 0:
-                self.empty_reference = gray
+                self._set_empty(gray, frame)
             info.update(result="nichts" if changed == 0 else "zu klein")
             self._remember(frame, info)
             return []
         if area > int(self.cfg["max_dart_area"]):
             if self.darts_in_board == 0:
-                self.empty_reference = gray
+                self._set_empty(gray, frame)
             info.update(result="zu groß (keine Wertung)")
             self._remember(frame, info)
             return []
@@ -355,7 +364,10 @@ class DartDetector:
             self._remember(frame, info)
             return []
 
-        info["result"] = f"Pfeil: {tip['segment']['label']}"
+        dart = self._remember_dart(found, tip, before_gray, reference_color)
+        info.update(dart_id=dart["id"], uncertain=dart["uncertain"], occluders=dart["occluders"],
+                    occlusion_px=dart["occlusion_px"])
+        info["result"] = f"Pfeil: {tip['segment']['label']}" + (" (unsicher)" if dart["uncertain"] else "")
         self._remember(frame, info)
         return [{
             "type": "dart",
@@ -364,7 +376,156 @@ class DartDetector:
             "y_mm": tip["tip_mm"][1],
             "tip_px": tip["tip_px"],
             "area": round(area, 1),
+            "dart_id": dart["id"],
+            "uncertain": dart["uncertain"],
+            "occluders": dart["occluders"],
         }]
+
+    # ------------------------------------------------- verdeckte Pfeile nachmessen
+
+    OCCLUSION_TIP_PX = 15     # Spitze so nah an einem steckenden Pfeil: evtl. verdeckt
+    OCCLUDER_SEARCH_PX = 60   # diese Pfeile kommen als Verdecker in Frage
+    BLOB_DILATE_PX = 5
+    REMOVAL_MIN_SHARE = 0.5   # so viel der Änderung muss auf einem steckenden Pfeil liegen
+    REMOVAL_MIN_EMPTY = 0.5   # ... und dort wieder wie die leere Scheibe aussehen
+
+    def _takeout(self, frame, gray, info):
+        self._set_reference(gray, frame)
+        self._set_empty(gray, frame)
+        self.darts_in_board = 0
+        self.board_darts = []
+        info.update(result="takeout")
+        self._remember(frame, info)
+        return [{"type": "takeout"}]
+
+    def _blob_mask(self, found, shape):
+        mask = np.zeros(shape[:2], np.uint8)
+        if found.get("contour") is not None:
+            cv2.drawContours(mask, [found["contour"]], -1, 255, thickness=cv2.FILLED)
+        pixels = found.get("pixels")
+        if pixels is not None and len(pixels):
+            xs = np.clip(pixels[:, 0].astype(int), 0, shape[1] - 1)
+            ys = np.clip(pixels[:, 1].astype(int), 0, shape[0] - 1)
+            mask[ys, xs] = 255
+        k = 2 * self.BLOB_DILATE_PX + 1
+        return cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+
+    def _remember_dart(self, found, tip, before_gray, before_color):
+        """Neuen Pfeil merken und beurteilen, ob er (teilweise) verdeckt sein könnte."""
+        mask = self._blob_mask(found, before_gray.shape)
+        point = np.asarray(tip["tip_px"], dtype=float)
+        distances = []
+        for other in self.board_darts:
+            ys, xs = np.nonzero(other["mask"])
+            if len(xs):
+                distances.append((float(np.min(np.hypot(xs - point[0], ys - point[1]))), other["id"]))
+        distances.sort()
+        nearest = distances[0][0] if distances else None
+        uncertain = False
+        if distances:
+            net_unsure = self.tipnet is not None and tip.get("tip_source") != "Netz"
+            uncertain = net_unsure or nearest < self.OCCLUSION_TIP_PX
+        occluders = [i for d, i in distances if d < self.OCCLUDER_SEARCH_PX]
+        if uncertain and not occluders:
+            occluders = [distances[0][1]]
+        dart = {"id": self._next_dart_id, "mask": mask, "before_gray": before_gray, "before_color": before_color,
+                "uncertain": bool(uncertain), "occluders": occluders,
+                "occlusion_px": None if nearest is None else round(nearest, 1)}
+        self._next_dart_id += 1
+        self.board_darts.append(dart)
+        return dart
+
+    def _detect_removal(self, frame, gray, mask, info):
+        """Ist seit der Referenz genau ein steckender Pfeil verschwunden? Dann Ereignis 'removed'."""
+        if not self.board_darts or self.empty_reference is None:
+            return None
+        binary = self._clean(self._diff_mask(gray, self.reference, mask))
+        changed = cv2.countNonZero(binary)
+        if changed < int(self.cfg["min_dart_area"]):
+            return None
+        best, best_share = None, 0.0
+        for dart in self.board_darts:
+            share = cv2.countNonZero(cv2.bitwise_and(binary, dart["mask"])) / changed
+            if share > best_share:
+                best, best_share = dart, share
+        if best is None or best_share < self.REMOVAL_MIN_SHARE:
+            return None
+        region = cv2.bitwise_and(binary, best["mask"]) > 0
+        empty_diff = cv2.absdiff(gray, self.empty_reference)[region]
+        empty_share = float(np.mean(empty_diff <= int(self.cfg["diff_threshold"]))) if empty_diff.size else 0.0
+        info.update(removal_share=round(best_share, 2), removal_empty=round(empty_share, 2))
+        if empty_share < self.REMOVAL_MIN_EMPTY:
+            return None
+
+        others = [d for d in self.board_darts if d is not best]
+        if others and not any(self._still_visible(d, gray) for d in others):
+            return self._takeout(frame, gray, info)  # in Wahrheit alle auf einmal gezogen
+        self.board_darts.remove(best)
+        self.darts_in_board = max(0, self.darts_in_board - 1)
+        remeasured, unresolved = [], []
+        if best["uncertain"]:
+            unresolved.append(best["id"])  # der unsichere Pfeil selbst ist raus: nicht mehr messbar
+        remaining = {d["id"] for d in self.board_darts}
+        for dart in self.board_darts:
+            if not dart["uncertain"] or (dart["occluders"] and best["id"] not in dart["occluders"]):
+                continue
+            result = self._remeasure(dart, best, frame, gray, mask)
+            if result is not None:
+                dart["uncertain"] = False
+                remeasured.append({"dart_id": dart["id"], **result})
+            elif not (set(dart["occluders"]) & remaining):
+                dart["uncertain"] = False
+                unresolved.append(dart["id"])
+        self._set_reference(gray, frame)
+        info.update(result=f"Pfeil {best['id']} gezogen", removed_id=best["id"],
+                    remeasured=remeasured, unresolved=unresolved)
+        self._remember(frame, info)
+        events = [{"type": "removed", "dart_id": best["id"], "remeasured": remeasured, "unresolved": unresolved}]
+        if self.darts_in_board == 0:
+            events += self._takeout(frame, gray, dict(info))
+        return events
+
+    def _still_visible(self, dart, gray):
+        """Steckt dieser Pfeil noch, d. h. unterscheidet sich seine Fläche von der leeren Scheibe?"""
+        region = dart["mask"] > 0
+        if not region.any():
+            return False
+        diff = cv2.absdiff(gray, self.empty_reference)[region]
+        return float(np.mean(diff > int(self.cfg["diff_threshold"]))) >= 0.15
+
+    def _remeasure(self, dart, removed, frame, gray, mask):
+        """Pfeil neu vermessen, nachdem der Pfeil `removed` (der ihn verdeckt hat) gezogen wurde.
+
+        Vergleichsbild = Scheibe direkt vor diesem Pfeil, aber dort, wo der gezogene Pfeil
+        steckte, die leere Scheibe, und dort, wo später geworfene Pfeile stecken, das jetzige
+        Bild. Übrig bleibt im Differenzbild nur dieser Pfeil, jetzt ohne Verdeckung.
+        """
+        ref_gray, ref_color = dart["before_gray"], dart["before_color"]
+        if ref_gray is None or ref_color is None or ref_gray.shape != gray.shape:
+            return None
+        warp = self._align_warp(ref_gray, gray)
+        if warp is not None:
+            ref_gray, ref_color = self._warp(ref_gray, warp), self._warp(ref_color, warp)
+        ref_gray, ref_color = ref_gray.copy(), ref_color.copy()
+        gone = removed["mask"] > 0
+        ref_gray[gone] = self.empty_reference[gone]
+        if self.empty_reference_color is not None:
+            ref_color[gone] = self.empty_reference_color[gone]
+        current_color = self._soften(frame)
+        for other in self.board_darts:
+            if other["id"] > dart["id"]:
+                later = (other["mask"] > 0) & ~(dart["mask"] > 0)
+                ref_gray[later] = gray[later]
+                ref_color[later] = current_color[later]
+        found = self.locate(frame, gray, ref_gray, ref_color, mask)
+        tip = found["tip"]
+        if tip is None or tip.get("segment") is None:
+            return None
+        if self.tipnet is not None:
+            tip = self._apply_tipnet(tip, frame, ref_color)
+            if tip.get("tip_source") != "Netz":
+                return None
+        return {**tip["segment"], "tip_px": tip["tip_px"], "x_mm": tip["tip_mm"][0], "y_mm": tip["tip_mm"][1]}
 
     def locate(self, frame, gray, reference_gray, reference_color, mask) -> dict:
         """Klassische Suche: größte Änderung zur Referenz und ihre Spitze (ohne Zustand zu ändern)."""
@@ -385,6 +546,7 @@ class DartDetector:
         if gathered is not None:
             pixels = gathered
             result["gathered"] = int(len(pixels))
+        result["pixels"] = pixels
         result["tip"] = self.find_tip(pixels, self._sensitive_mask(frame, reference_color, mask))
         return result
 
