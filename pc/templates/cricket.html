@@ -94,7 +94,7 @@
         </section>
 
         <section class="pad">
-            <div class="card target-grid">
+            <div class="card target-grid" data-manual-input>
                 <div class="target-row"><span class="num">20</span>
                     <button class="btn single" onclick="addShot('20', 1)">S20</button>
                     <button class="btn double" onclick="addShot('20', 2)">D20</button>
@@ -127,14 +127,14 @@
 
             <div class="action-bar">
                 <div class="action-inner">
-                    <div class="shot-title">
+                    <div class="shot-title" data-manual-input>
                         <div class="shots" id="shots"></div>
                         <span id="shotCount">0 / 3</span>
                     </div>
                     <div class="controls">
                         <button class="btn btn-soft-danger undo" onclick="goBack()" title="Letzte Runde rückgängig">Undo</button>
-                        <button class="btn clear" onclick="clearTurn()" title="Geplante Würfe leeren">Leeren</button>
-                        <button class="btn btn-primary submit" id="submitButton" onclick="submitTurn()" disabled>Nächster Spieler ›</button>
+                        <button class="btn clear" data-manual-input onclick="clearTurn()" title="Geplante Würfe leeren">Leeren</button>
+                        <button class="btn btn-primary submit" data-manual-input id="submitButton" onclick="submitTurn()" disabled>Nächster Spieler ›</button>
                     </div>
                 </div>
             </div>

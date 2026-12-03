@@ -80,7 +80,11 @@ def create_camera_router(game, templates, game_clients: set) -> APIRouter:
 
     @router.get("/dart/camera", response_class=HTMLResponse)
     async def camera_page(request: Request):
-        return templates.TemplateResponse(request=request, name="camera.html")
+        # Läuft ein Spiel, führt "Zurück" direkt hinein statt in die Lobby ("Spiel fortsetzen")
+        game_url = None
+        if game.active_players:
+            game_url = "/dart/cricket" if game.mode == "cricket" else "/dart/game"
+        return templates.TemplateResponse(request=request, name="camera.html", context={"game_url": game_url})
 
     @router.get("/dart/camera/handy", response_class=HTMLResponse)
     async def camera_phone_page(request: Request):

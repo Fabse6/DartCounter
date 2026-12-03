@@ -1,6 +1,8 @@
 <!-- Optionale Kamera-Erkennung: wird per Jinja-include in game.html und cricket.html eingebunden.
      Ist die Funktion ausgeschaltet (DARTCAM_FEATURE=0), bleibt das Panel unsichtbar. -->
 <style>
+    /* Kamera an: manuelle Eingabe (Nummernpad, Zielfelder) ausblenden, Undo bleibt */
+    body.dc-camera-on [data-manual-input] { display: none !important; }
     .dc-panel { margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); color: var(--text); }
     .dc-panel[hidden], .dc-panel [hidden] { display: none !important; }
     .dc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -133,7 +135,7 @@
 
     function render(s) {
         camState = s;
-        if (!s.feature) { panel.hidden = true; return; }
+        if (!s.feature) { panel.hidden = true; document.body.classList.remove("dc-camera-on"); return; }
         panel.hidden = false;
         const [text, cls] = statusText(s);
         const statusEl = document.getElementById("dcStatus");
@@ -141,6 +143,7 @@
         statusEl.className = "dc-status " + cls;
         toggle.checked = s.enabled;
         document.getElementById("dcBody").hidden = !s.enabled;
+        document.body.classList.toggle("dc-camera-on", !!s.enabled);
 
         const dartsEl = document.getElementById("dcDarts");
         dartsEl.innerHTML = "";

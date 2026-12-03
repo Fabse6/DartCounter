@@ -74,17 +74,17 @@
         </section>
 
         <section class="card entry" aria-label="Punkte eingeben">
-            <div class="score-display">
+            <div class="score-display" data-manual-input>
                 <input type="number" id="scoreInput" placeholder="Punkte der Aufnahme" min="0" max="180" step="1" inputmode="numeric" pattern="[0-9]*" autofocus>
             </div>
-            <div class="quick">
+            <div class="quick" data-manual-input>
                 <button type="button" class="btn" onclick="keypadSet(26)">26</button>
                 <button type="button" class="btn" onclick="keypadSet(41)">41</button>
                 <button type="button" class="btn" onclick="keypadSet(45)">45</button>
                 <button type="button" class="btn" onclick="keypadSet(60)">60</button>
                 <button type="button" class="btn" onclick="keypadSet(100)">100</button>
             </div>
-            <div class="keypad">
+            <div class="keypad" data-manual-input>
                 <button type="button" class="btn" onclick="keypadPress('1')">1</button>
                 <button type="button" class="btn" onclick="keypadPress('2')">2</button>
                 <button type="button" class="btn" onclick="keypadPress('3')">3</button>
@@ -100,7 +100,7 @@
             </div>
             <div class="entry-actions">
                 <button class="btn btn-soft-danger action-back-btn" onclick="goBack()">Zurück</button>
-                <button class="btn btn-primary action-btn" onclick="submitScore()">Eintragen</button>
+                <button class="btn btn-primary action-btn" onclick="submitScore()" data-manual-input>Eintragen</button>
             </div>
         </section>
     </main>
