@@ -7,6 +7,7 @@ Ohne piper-tts oder ohne Internet beim ersten Start gibt es einfach keine Ansage
 
 from __future__ import annotations
 
+import io
 import logging
 import threading
 import urllib.request
@@ -18,7 +19,9 @@ log = logging.getLogger("voice")
 VOICE = "de_DE-thorsten-high"
 VOICE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/"
 DATA = Path(__file__).resolve().parent / "data" / "voice"
-CLIPS = DATA / "clips" / VOICE
+SPEED = 1.3          # length_scale: > 1 = langsamer
+LEAD_SILENCE_S = 0.4  # Stille vorweg, sonst verschluckt die Soundkarte beim Aufwachen den Anfang
+CLIPS = DATA / "clips" / f"{VOICE}-v2"  # neue Version = neue Clips
 
 TEXTS = {str(n): str(n) for n in range(181)}
 TEXTS.update({"0": "Kein Score.", "180": "Hundertachtzig!", "bust": "Überworfen."})
@@ -65,8 +68,16 @@ def clip(key: str) -> Path | None:
             return None
         CLIPS.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        with wave.open(str(tmp), "wb") as out:
-            voice.synthesize_wav(TEXTS[key], out)
+        from piper import SynthesisConfig
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as speech:
+            voice.synthesize_wav(TEXTS[key], speech, syn_config=SynthesisConfig(length_scale=SPEED))
+        buffer.seek(0)
+        with wave.open(buffer, "rb") as speech, wave.open(str(tmp), "wb") as out:
+            out.setparams(speech.getparams())
+            silence = int(speech.getframerate() * LEAD_SILENCE_S)
+            out.writeframes(b"\0" * silence * speech.getsampwidth() * speech.getnchannels())
+            out.writeframes(speech.readframes(speech.getnframes()))
         tmp.replace(path)
     return path
 

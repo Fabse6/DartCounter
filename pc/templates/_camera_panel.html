@@ -217,15 +217,21 @@
     let voiceReady = false;
     setTimeout(() => { voiceReady = true; }, 1500);
 
+    function play(key) {
+        if (!voiceToggle.checked) return;
+        voiceAudio.src = `/api/voice/${key}.wav`;
+        voiceAudio.play().catch(() => {});
+    }
+    // für die Eingabe von Hand (Kamera aus): game.html / cricket.html rufen das beim Eintragen auf
+    window.dcAnnounce = (total) => play(String(Math.max(0, Math.min(180, Math.round(total)))));
+
     function announce(s) {
         if (!s.enabled || !s.complete || !s.darts.length) { lastAnnounced = null; return; }
         const key = s.reason === "bust" ? "bust" : String(Math.max(0, Math.min(180, s.visit_total)));
         const visit = `${s.player}|${s.darts.map(d => d.label).join(",")}|${key}`;
         if (visit === lastAnnounced) return;
         lastAnnounced = visit;
-        if (!voiceToggle.checked || !voiceReady) return;  // beim Öffnen der Seite nicht ansagen
-        voiceAudio.src = `/api/voice/${key}.wav`;
-        voiceAudio.play().catch(() => {});
+        if (voiceReady) play(key);  // beim Öffnen der Seite nicht ansagen
     }
 
     // ---- Feldauswahl

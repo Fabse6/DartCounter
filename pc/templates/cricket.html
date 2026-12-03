@@ -228,6 +228,7 @@
         function submitTurn() {
             if (pendingShots.length === 0) return;
             ws.send(JSON.stringify({ action: 'throw', shots: pendingShots }));
+            if (window.dcAnnounce) window.dcAnnounce(pendingShots.reduce((sum, s) => sum + (s.target === 'bull' ? 25 : Number(s.target) || 0) * s.multiplier, 0));
             pendingShots = [];
             renderShots();
         }

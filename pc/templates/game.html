@@ -203,6 +203,7 @@
         }
 
         ws.send(JSON.stringify({ action: "throw", score: val }));
+        if (window.dcAnnounce) window.dcAnnounce(val);
         input.value = "";
         input.focus();
     }
