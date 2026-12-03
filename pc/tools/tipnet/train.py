@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import math
 import sys
 import time
@@ -53,13 +54,7 @@ def load(pattern):
     files = sorted(glob.glob(pattern))
     if not files:
         raise SystemExit(f"Keine Daten gefunden: {pattern}")
-    xs, ys, cl = [], [], []
-    for f in files:
-        d = np.load(f)
-        xs.append(d["x"])
-        ys.append(d["y"])
-        cl.append(d["classic"])
-    return np.concatenate(xs), np.concatenate(ys), np.concatenate(cl)
+    return load_list(files)
 
 
 def targets(labels):
@@ -213,13 +208,29 @@ def main():
 
 
 def load_list(files):
-    xs, ys, cl = [], [], []
+    """Chunks zusammenlegen. Die Bilder (x) landen in einer .npy-Datei neben den Daten und werden
+    per memmap gelesen: 60k Beispiele sind ~6 GB, so passt das auch bei wenig freiem RAM."""
+    files = list(files)
+    shapes = []
     for f in files:
-        d = np.load(f)
-        xs.append(d["x"])
-        ys.append(d["y"])
-        cl.append(d["classic"])
-    return np.concatenate(xs), np.concatenate(ys), np.concatenate(cl)
+        with np.load(f) as d:
+            shapes.append(d["y"].shape[0])
+            sample_shape, dtype = d["x"].shape[1:], d["x"].dtype
+    cache = Path(files[0]).parent / ("_cache_" + hashlib.md5("|".join(files).encode()).hexdigest()[:10] + ".npy")
+    total = sum(shapes)
+    ready = cache.exists() and np.load(cache, mmap_mode="r").shape == (total, *sample_shape)
+    x = np.lib.format.open_memmap(cache, mode="r" if ready else "w+", dtype=dtype, shape=(total, *sample_shape))
+    ys, cl, pos = [], [], 0
+    for f, n in zip(files, shapes):
+        with np.load(f) as d:
+            if not ready:
+                x[pos:pos + n] = d["x"]
+            ys.append(d["y"])
+            cl.append(d["classic"])
+        pos += n
+    if not ready:
+        x.flush()
+    return x, np.concatenate(ys), np.concatenate(cl)
 
 
 if __name__ == "__main__":

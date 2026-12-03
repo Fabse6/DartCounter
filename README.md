@@ -45,8 +45,16 @@ Die Kalibrierung wird beim Spielen automatisch nachgeführt. Die Kamera verrutsc
 Einschlagen und Pfeileziehen meist etwas.
 
 Lokale Daten (nicht im Repo): `pc/players.db` (Spieler, Statistiken, Spielstand),
-`pc/dartcam/config.json` (Einstellungen, Kalibrierung), `pc/dartcam/records/` (die letzten 60
-erkannten Würfe als Bilder, zum Nachtrainieren).
+`pc/dartcam/config.json` (Einstellungen, Kalibrierung), `pc/dartcam/records/` (erkannte Würfe
+als Bilder, zum Nachtrainieren).
+
+### Korrekturen = Trainingsdaten
+
+Jeder erkannte Pfeil wird mit Bild gespeichert. Beim Eintragen einer Aufnahme wird pro Pfeil ein
+Label geschrieben (`records/<zeit>.label.json`, gesammelt in `records/labels.jsonl`):
+**bestätigt** (nicht geändert), **korrigiert** (erkannt vs. richtig), **kein Pfeil** (gelöscht)
+oder **verpasst** (von Hand ergänzt). Gelabelte Würfe werden nie gelöscht, von den übrigen
+bleiben die letzten 1500 (`DARTCAM_RECORD_KEEP`).
 
 ### Erkennung in Kürze
 
