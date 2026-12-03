@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Cricket Dart</title>
+    {% include "_theme.html" %}
+    <style>
+        .cricket { display: grid; gap: 14px; grid-template-columns: 1fr; padding-top: 14px; padding-bottom: calc(150px + var(--safe-b)); }
+
+        .status-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
+        .status-card .player-name { font-size: 1.15rem; font-weight: 800; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .status-card .label { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+
+        .table-card { padding: 6px; overflow-x: auto; }
+        .players-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+        .players-table th, .players-table td { padding: 7px 6px; text-align: center; border-bottom: 1px solid var(--line); }
+        .players-table tr:last-child td { border-bottom: 0; }
+        .players-table th { vertical-align: bottom; padding-top: 10px; }
+        .players-table th .player-name { display: block; font-size: 0.92rem; font-weight: 750; color: var(--text); max-width: 110px; margin: 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .players-table th .player-points { font-size: 1.25rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+        .players-table td.target-label { width: 56px; font-weight: 800; color: var(--muted); text-align: left; padding-left: 12px; text-transform: capitalize; }
+        .players-table .player-col { min-width: 72px; }
+        .players-table th.active-player, .players-table td.active-player { background: var(--accent-soft); }
+        .players-table th.active-player .player-name, .players-table th.active-player .player-points { color: var(--accent); }
+        .players-table tr.closed-row td { opacity: 0.35; }
+        .players-table td .marker { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-weight: 800; font-size: 1.05rem; }
+        .players-table td .marker.filled { color: var(--text); }
+        .players-table td .marker.m3 { background: var(--accent); color: var(--accent-ink); }
+        .players-table td .marker.empty { width: 8px; height: 8px; background: var(--surface-3); }
+
+        /* Eingabe */
+        .pad { display: grid; gap: 12px; align-content: start; }
+        .target-grid { display: grid; gap: 6px; padding: 10px; }
+        .target-row { display: grid; grid-template-columns: 52px repeat(3, 1fr); gap: 6px; align-items: center; }
+        .target-row .num { font-weight: 800; font-size: 1.1rem; text-align: center; color: var(--muted); }
+        .target-row .btn { min-height: 46px; padding: 6px 4px; font-size: 1rem; border-radius: 12px; }
+        .target-row .btn.single { background: var(--surface-3); }
+        .target-row .btn.double { background: rgba(0, 230, 118, 0.12); border-color: rgba(0, 230, 118, 0.25); }
+        .target-row .btn.triple { background: rgba(0, 230, 118, 0.24); border-color: rgba(0, 230, 118, 0.4); }
+        .target-row .btn.miss { background: var(--surface-2); color: var(--muted); }
+
+        .action-bar {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+            padding: 10px var(--safe-r) calc(10px + var(--safe-b)) var(--safe-l);
+            background: rgba(19, 23, 21, 0.94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+            border-top: 1px solid var(--line);
+        }
+        .action-inner { max-width: 1120px; margin: 0 auto; display: grid; gap: 8px; }
+        .shot-title { display: flex; align-items: center; gap: 8px; }
+        .shots { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .shot-pill { padding: 8px 4px; border-radius: 12px; text-align: center; font-weight: 800; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(0, 230, 118, 0.35); }
+        .shot-pill.empty { background: transparent; color: #5d6762; border: 1px dashed var(--line-strong); font-weight: 600; }
+        #shotCount { min-width: 44px; text-align: right; color: var(--muted); font-weight: 700; font-size: 0.9rem; }
+        .controls { display: grid; grid-template-columns: 1fr 1fr 2.2fr; gap: 8px; }
+        .controls .btn { min-height: 54px; padding: 10px 8px; }
+        @media (max-width: 899px) {
+            .players-table th, .players-table td { padding: 4px 4px; }
+            .players-table td .marker { width: 26px; height: 26px; font-size: 0.95rem; }
+            .players-table th .player-points { font-size: 1.1rem; }
+            .status-card { padding: 10px 16px; }
+            .target-row .btn { min-height: 44px; }
+        }
+        @media (max-width: 380px) { .controls { grid-template-columns: 1fr 1fr 1.8fr; } .controls .btn { font-size: 0.92rem; } }
+
+        @media (min-width: 900px) {
+            .cricket { grid-template-columns: 1fr 400px; align-items: start; gap: 20px; padding-bottom: 28px; }
+            .board { display: grid; gap: 14px; }
+            .pad { position: sticky; top: 84px; }
+            .action-bar { position: static; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+            .players-table th, .players-table td { padding: 10px 8px; }
+            .players-table td .marker { width: 36px; height: 36px; font-size: 1.2rem; }
+            .target-row .btn { min-height: 52px; }
+        }
+    </style>
+</head>
+<body>
+    {% set page_title = "🎯 Cricket" %}{% set back_url = "/dart" %}{% set nav_key = "dart" %}
+    {% include "_appbar.html" %}
+
+    <main class="page cricket">
+        <section class="board" data-camera-host>
+            <div class="card status-card" id="gameStatus">
+                <div class="player-name">Am Zug: <span id="activePlayer">–</span></div>
+                <div class="label" id="turnInfo">Spielmodus: Cricket</div>
+            </div>
+
+            <div class="card table-card">
+                <table class="players-table" id="playersTable">
+                    <thead><tr><th></th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="pad">
+            <div class="card target-grid">
+                <div class="target-row"><span class="num">20</span>
+                    <button class="btn single" onclick="addShot('20', 1)">S20</button>
+                    <button class="btn double" onclick="addShot('20', 2)">D20</button>
+                    <button class="btn triple" onclick="addShot('20', 3)">T20</button></div>
+                <div class="target-row"><span class="num">19</span>
+                    <button class="btn single" onclick="addShot('19', 1)">S19</button>
+                    <button class="btn double" onclick="addShot('19', 2)">D19</button>
+                    <button class="btn triple" onclick="addShot('19', 3)">T19</button></div>
+                <div class="target-row"><span class="num">18</span>
+                    <button class="btn single" onclick="addShot('18', 1)">S18</button>
+                    <button class="btn double" onclick="addShot('18', 2)">D18</button>
+                    <button class="btn triple" onclick="addShot('18', 3)">T18</button></div>
+                <div class="target-row"><span class="num">17</span>
+                    <button class="btn single" onclick="addShot('17', 1)">S17</button>
+                    <button class="btn double" onclick="addShot('17', 2)">D17</button>
+                    <button class="btn triple" onclick="addShot('17', 3)">T17</button></div>
+                <div class="target-row"><span class="num">16</span>
+                    <button class="btn single" onclick="addShot('16', 1)">S16</button>
+                    <button class="btn double" onclick="addShot('16', 2)">D16</button>
+                    <button class="btn triple" onclick="addShot('16', 3)">T16</button></div>
+                <div class="target-row"><span class="num">15</span>
+                    <button class="btn single" onclick="addShot('15', 1)">S15</button>
+                    <button class="btn double" onclick="addShot('15', 2)">D15</button>
+                    <button class="btn triple" onclick="addShot('15', 3)">T15</button></div>
+                <div class="target-row"><span class="num">Bull</span>
+                    <button class="btn single" onclick="addShot('bull', 1)">25</button>
+                    <button class="btn double" onclick="addShot('bull', 2)">Bull</button>
+                    <button class="btn miss" onclick="addShot('miss', 0)">Miss</button></div>
+            </div>
+
+            <div class="action-bar">
+                <div class="action-inner">
+                    <div class="shot-title">
+                        <div class="shots" id="shots"></div>
+                        <span id="shotCount">0 / 3</span>
+                    </div>
+                    <div class="controls">
+                        <button class="btn btn-soft-danger undo" onclick="goBack()" title="Letzte Runde rückgängig">Undo</button>
+                        <button class="btn clear" onclick="clearTurn()" title="Geplante Würfe leeren">Leeren</button>
+                        <button class="btn btn-primary submit" id="submitButton" onclick="submitTurn()" disabled>Nächster Spieler ›</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws/game`);
+        let pendingShots = [];
+
+        ws.onmessage = (event) => {
+            const state = JSON.parse(event.data);
+            renderGame(state);
+        };
+
+        function renderGame(state) {
+            const active = document.getElementById('activePlayer');
+            const playersTable = document.getElementById('playersTable');
+            const playersTableBody = playersTable.querySelector('tbody');
+            const playersTableHead = playersTable.querySelector('thead tr');
+            const turnInfo = document.getElementById('turnInfo');
+
+            if (!state.active_players) {
+                active.textContent = 'Keine aktiven Spieler';
+                playersTableHead.innerHTML = '<th></th>';
+                playersTableBody.innerHTML = '';
+                return;
+            }
+
+            active.textContent = state.next_player;
+            turnInfo.textContent = state.winner ? `Gewinner: ${state.winner}` : 'Spielmodus: Cricket';
+
+            const targets = ['20', '19', '18', '17', '16', '15', 'bull'];
+            const activeIndex = state.active_players.findIndex(p => p.name === state.next_player);
+
+            playersTableHead.innerHTML = `<th></th>` + state.active_players.map((player, index) => {
+                const activeClass = index === activeIndex ? ' active-player' : '';
+                return `<th class="player-col${activeClass}"><div class="player-name">${player.name}</div><div class="player-points">${player.points || 0}</div></th>`;
+            }).join('');
+
+            playersTableBody.innerHTML = targets.map(target => {
+                const rowClosed = state.active_players.every(player => player.cricket[target] >= 3);
+                const rowClass = rowClosed ? 'closed-row' : '';
+                return `<tr class="${rowClass}"><td class="target-label">${target}</td>` + state.active_players.map((player, index) => {
+                    const activeClass = index === activeIndex ? ' active-player' : '';
+                    return `<td class="${activeClass}">${renderMarker(player.cricket[target])}</td>`;
+                }).join('') + `</tr>`;
+            }).join('');
+
+            document.getElementById('submitButton').disabled = state.winner || pendingShots.length === 0;
+        }
+
+        function renderMarker(count) {
+            if (count >= 3) return '<span class="marker filled m3">✓</span>';
+            if (count === 2) return '<span class="marker filled">✕</span>';
+            if (count === 1) return '<span class="marker filled">/</span>';
+            return '<span class="marker empty"></span>';
+        }
+
+        function addShot(target, multiplier) {
+            if (pendingShots.length >= 3) return;
+            pendingShots.push({ target, multiplier });
+            renderShots();
+        }
+
+        function shotLabel(shot) {
+            if (shot.target === 'miss') return 'Miss';
+            if (shot.target === 'bull') return shot.multiplier === 2 ? 'Bull' : '25';
+            return ['', 'S', 'D', 'T'][shot.multiplier] + shot.target;
+        }
+
+        function renderShots() {
+            const shotsContainer = document.getElementById('shots');
+            const shotCount = document.getElementById('shotCount');
+            shotsContainer.innerHTML = '';
+
+            for (let i = 0; i < 3; i++) {
+                const shot = pendingShots[i];
+                const pill = document.createElement('div');
+                pill.className = 'shot-pill' + (shot ? '' : ' empty');
+                pill.textContent = shot ? shotLabel(shot) : `Wurf ${i + 1}`;
+                shotsContainer.appendChild(pill);
+            }
+
+            shotCount.textContent = `${pendingShots.length} / 3`;
+            document.getElementById('submitButton').disabled = pendingShots.length === 0;
+        }
+
+        let winnerTimeout = null;
+
+        function submitTurn() {
+            if (pendingShots.length === 0) return;
+            ws.send(JSON.stringify({ action: 'throw', shots: pendingShots }));
+            pendingShots = [];
+            renderShots();
+        }
+
+        function clearTurn() {
+            pendingShots = [];
+            renderShots();
+        }
+
+        function goBack() {
+            ws.send(JSON.stringify({ action: 'back' }));
+        }
+
+        function handleWin(state) {
+            if (state.winner) {
+                if (winnerTimeout) clearTimeout(winnerTimeout);
+                winnerTimeout = setTimeout(() => {
+                    window.location.href = '/dart';
+                }, 3000);
+            }
+        }
+
+        ws.addEventListener('message', (event) => {
+            const state = JSON.parse(event.data);
+            renderGame(state);
+            handleWin(state);
+        });
+
+        renderShots();
+    </script>
+{% include "_camera_panel.html" %}
+</body>
+</html>

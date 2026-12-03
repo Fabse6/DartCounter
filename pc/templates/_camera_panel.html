@@ -1,0 +1,246 @@
+<!-- Optionale Kamera-Erkennung: wird per Jinja-include in game.html und cricket.html eingebunden.
+     Ist die Funktion ausgeschaltet (DARTCAM_FEATURE=0), bleibt das Panel unsichtbar. -->
+<style>
+    .dc-panel { margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); color: var(--text); }
+    .dc-panel[hidden], .dc-panel [hidden] { display: none !important; }
+    .dc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .dc-title { font-weight: 700; font-size: 1.05rem; }
+    .dc-status { font-size: 0.85rem; color: #aaa; margin-top: 4px; }
+    .dc-status.dc-ok { color: var(--accent); }
+    .dc-status.dc-warn { color: var(--warn); }
+    .dc-switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; font-weight: 600; }
+    .dc-switch input { display: none; }
+    .dc-slider { width: 50px; height: 28px; border-radius: 14px; background: #444; position: relative; transition: background 0.2s; flex-shrink: 0; }
+    .dc-slider::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left 0.2s; }
+    .dc-switch input:checked + .dc-slider { background: var(--accent); }
+    .dc-switch input:checked + .dc-slider::after { left: 25px; }
+    .dc-darts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+    .dc-dart { padding: 14px 6px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); color: #fff; text-align: center; cursor: pointer; font: inherit; }
+    .dc-dart strong { display: block; font-size: 1.3rem; }
+    .dc-dart small { color: #aaa; }
+    .dc-dart.dc-empty { color: #666; border-style: dashed; }
+    .dc-dart.dc-edited { border-color: var(--warn); }
+    .dc-dart.dc-ignored { opacity: 0.4; text-decoration: line-through; }
+    .dc-info { margin-top: 12px; font-size: 0.95rem; min-height: 1.3em; }
+    .dc-info.dc-alert { color: var(--warn); font-weight: 600; }
+    .dc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .dc-actions button, .dc-actions a { flex: 1 1 auto; padding: 12px 14px; border-radius: 12px; border: 0; font: inherit; font-weight: 700; cursor: pointer; text-align: center; text-decoration: none; }
+    .dc-primary { background: var(--accent); color: var(--accent-ink); }
+    .dc-secondary { background: var(--surface-3); color: #fff; }
+    .dc-actions button:disabled { opacity: 0.4; cursor: default; }
+    .dc-picker { width: min(460px, calc(100% - 24px)); padding: 20px; border: 1px solid #444; border-radius: 20px; background: var(--surface); color: var(--text); }
+    .dc-picker::backdrop { background: rgba(0, 0, 0, 0.75); }
+    .dc-picker h3 { margin: 0 0 12px; text-align: center; }
+    .dc-mults, .dc-numbers, .dc-specials { display: grid; gap: 8px; margin-bottom: 10px; }
+    .dc-mults { grid-template-columns: repeat(3, 1fr); }
+    .dc-numbers { grid-template-columns: repeat(5, 1fr); }
+    .dc-specials { grid-template-columns: repeat(3, 1fr); }
+    .dc-picker button { padding: 12px 4px; border-radius: 10px; border: 0; background: #262626; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+    .dc-picker .dc-mult.dc-active { background: var(--accent); color: var(--accent-ink); }
+    .dc-picker .dc-danger { background: var(--danger); color: var(--accent-ink); }
+</style>
+
+<div class="dc-panel" id="dcPanel" hidden>
+    <div class="dc-head">
+        <div>
+            <div class="dc-title">📷 Kamera</div>
+            <div class="dc-status" id="dcStatus">Verbinde …</div>
+        </div>
+        <label class="dc-switch">
+            <input type="checkbox" id="dcToggle">
+            <span class="dc-slider"></span>
+            <span>Kamera an/aus</span>
+        </label>
+    </div>
+    <div id="dcBody" hidden>
+        <div class="dc-darts" id="dcDarts"></div>
+        <div class="dc-info" id="dcInfo"></div>
+        <div class="dc-actions">
+            <button type="button" class="dc-primary" id="dcCommit">Aufnahme eintragen</button>
+            <button type="button" class="dc-secondary" id="dcClear">Verwerfen</button>
+            <button type="button" class="dc-secondary" id="dcReopen">Letzte Aufnahme korrigieren</button>
+        </div>
+    </div>
+    <div class="dc-actions">
+        <a class="dc-secondary" href="/dart/camera">⚙️ Kamera einrichten</a>
+    </div>
+</div>
+
+<dialog class="dc-picker" id="dcPicker">
+    <h3 id="dcPickerTitle">Pfeil korrigieren</h3>
+    <div class="dc-mults">
+        <button type="button" class="dc-mult" data-mult="1">Single</button>
+        <button type="button" class="dc-mult" data-mult="2">Double</button>
+        <button type="button" class="dc-mult" data-mult="3">Triple</button>
+    </div>
+    <div class="dc-numbers" id="dcNumbers"></div>
+    <div class="dc-specials">
+        <button type="button" data-number="25" data-fixed="1">25</button>
+        <button type="button" data-number="25" data-fixed="2">Bull (50)</button>
+        <button type="button" data-number="0" data-fixed="0">Miss</button>
+    </div>
+    <div class="dc-specials" style="grid-template-columns: 1fr 1fr;">
+        <button type="button" class="dc-danger" id="dcDelete">Pfeil löschen</button>
+        <button type="button" id="dcCancel">Abbrechen</button>
+    </div>
+</dialog>
+
+<script>
+(() => {
+    const panel = document.getElementById("dcPanel");
+    const host = document.querySelector("[data-camera-host]") || document.querySelector("main");
+    if (host) host.appendChild(panel);
+
+    const picker = document.getElementById("dcPicker");
+    const toggle = document.getElementById("dcToggle");
+    let camWs = null;
+    let camState = null;
+    let pickIndex = 0;
+    let pickMult = 1;
+    let redirectScheduled = false;
+
+    const REASONS = {
+        bust: "Überworfen – Pfeile ziehen zum Eintragen.",
+        checkout: "Checkout! Pfeile ziehen zum Eintragen.",
+        three_darts: "3 Pfeile – Pfeile ziehen oder „Aufnahme eintragen“.",
+    };
+
+    function send(payload) {
+        if (camWs && camWs.readyState === WebSocket.OPEN) camWs.send(JSON.stringify(payload));
+    }
+
+    function connect() {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        camWs = new WebSocket(`${proto}://${location.host}/ws/camera`);
+        camWs.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            if (data.type === "camera_error") { alert(data.detail); return; }
+            if (data.type === "camera") render(data);
+        };
+        camWs.onclose = () => {
+            document.getElementById("dcStatus").textContent = "Verbindung zur App getrennt …";
+            setTimeout(connect, 3000);
+        };
+    }
+
+    function statusText(s) {
+        if (!s.service_online) return ["Kamera-Dienst nicht erreichbar (läuft dartcam.service?)", "dc-warn"];
+        const svc = s.service || {};
+        if (!svc.camera_ok) return [svc.error || "Keine Kamera gefunden", "dc-warn"];
+        if (!svc.calibrated) return [svc.calibration_warning || "Nicht kalibriert – bitte einrichten", "dc-warn"];
+        return [`Bereit · ${svc.darts_in_board || 0} Pfeil(e) stecken`, "dc-ok"];
+    }
+
+    function render(s) {
+        camState = s;
+        if (!s.feature) { panel.hidden = true; return; }
+        panel.hidden = false;
+        const [text, cls] = statusText(s);
+        const statusEl = document.getElementById("dcStatus");
+        statusEl.textContent = text;
+        statusEl.className = "dc-status " + cls;
+        toggle.checked = s.enabled;
+        document.getElementById("dcBody").hidden = !s.enabled;
+
+        const dartsEl = document.getElementById("dcDarts");
+        dartsEl.innerHTML = "";
+        for (let i = 0; i < 3; i++) {
+            const dart = s.darts[i];
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "dc-dart";
+            const label = document.createElement("strong");
+            const sub = document.createElement("small");
+            if (dart) {
+                label.textContent = dart.label;
+                sub.textContent = dart.source === "edited" ? `${dart.score} · korrigiert` : `${dart.score}`;
+                if (dart.source === "edited") btn.classList.add("dc-edited");
+                if (i >= s.counting_darts) { btn.classList.add("dc-ignored"); sub.textContent = "zählt nicht"; }
+                btn.onclick = () => openPicker(i, dart);
+            } else {
+                label.textContent = "+";
+                sub.textContent = `Pfeil ${i + 1}`;
+                btn.classList.add("dc-empty");
+                btn.disabled = i !== s.darts.length;
+                btn.onclick = () => openPicker(i, null);
+            }
+            btn.append(label, sub);
+            dartsEl.appendChild(btn);
+        }
+
+        const info = document.getElementById("dcInfo");
+        info.className = "dc-info";
+        if (!s.playable) {
+            info.textContent = "Gerade keine Eingabe möglich.";
+        } else if (s.complete && REASONS[s.reason]) {
+            info.textContent = REASONS[s.reason];
+            info.classList.add("dc-alert");
+        } else if (s.complete) {
+            info.textContent = "Aufnahme prüfen und eintragen.";
+            info.classList.add("dc-alert");
+        } else {
+            let line = `Am Zug: ${s.player || "-"} · Summe ${s.visit_total}`;
+            if (s.mode === "501" && s.remaining !== undefined) line += ` · Rest ${s.remaining - s.visit_total}`;
+            info.textContent = line;
+        }
+        document.getElementById("dcCommit").disabled = !s.playable;
+        document.getElementById("dcClear").disabled = s.darts.length === 0;
+        document.getElementById("dcReopen").hidden = !s.can_reopen;
+
+        if (s.winner && s.mode === "501" && !redirectScheduled) {
+            redirectScheduled = true;
+            setTimeout(() => {
+                alert("Herzlichen Glückwunsch, " + s.winner + " hat gewonnen!");
+                window.location.href = "/dart";
+            }, 1500);
+        }
+    }
+
+    // ---- Feldauswahl
+    const numbers = document.getElementById("dcNumbers");
+    for (let n = 1; n <= 20; n++) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = n;
+        b.onclick = () => choose(n, pickMult);
+        numbers.appendChild(b);
+    }
+    picker.querySelectorAll(".dc-mult").forEach(b => b.onclick = () => setMult(Number(b.dataset.mult)));
+    picker.querySelectorAll("[data-fixed]").forEach(b => b.onclick = () => choose(Number(b.dataset.number), Number(b.dataset.fixed)));
+    document.getElementById("dcDelete").onclick = () => { send({ action: "delete", index: pickIndex }); picker.close(); };
+    document.getElementById("dcCancel").onclick = () => picker.close();
+
+    function setMult(m) {
+        pickMult = m;
+        picker.querySelectorAll(".dc-mult").forEach(b => b.classList.toggle("dc-active", Number(b.dataset.mult) === m));
+    }
+
+    function openPicker(index, dart) {
+        pickIndex = index;
+        setMult(dart && dart.multiplier >= 1 && dart.multiplier <= 3 && dart.number !== 25 ? dart.multiplier : 1);
+        document.getElementById("dcPickerTitle").textContent = dart ? `Pfeil ${index + 1}: ${dart.label} ändern` : `Pfeil ${index + 1} eintragen`;
+        document.getElementById("dcDelete").hidden = !dart;
+        picker.showModal();
+    }
+
+    function choose(number, multiplier) {
+        send({ action: "edit", index: pickIndex, number, multiplier });
+        picker.close();
+    }
+
+    // ---- Buttons
+    toggle.onchange = () => send({ action: "toggle", enabled: toggle.checked });
+    document.getElementById("dcCommit").onclick = () => send({ action: "commit" });
+    document.getElementById("dcClear").onclick = () => send({ action: "clear" });
+    document.getElementById("dcReopen").onclick = () => send({ action: "reopen" });
+
+    // Spielstand hat sich geändert (z. B. manuelle Eingabe) -> Kamera-Zustand neu holen
+    if (typeof ws !== "undefined") ws.addEventListener("message", () => send({ action: "sync" }));
+    setInterval(() => send({ action: "sync" }), 10000);
+
+    fetch("/api/camera/status")
+        .then(r => r.json())
+        .then(s => { if (s.feature) { render(s); connect(); } })
+        .catch(() => { panel.hidden = true; });
+})();
+</script>

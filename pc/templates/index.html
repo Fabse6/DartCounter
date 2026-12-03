@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Dart Counter - Lobby</title>
+    {% include "_theme.html" %}
+    <style>
+        .lobby { display: grid; gap: 16px; grid-template-columns: 1fr; padding-bottom: calc(110px + var(--safe-b)); }
+        .step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+        .step-num { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 800; font-size: 0.9rem; }
+        .step-head h2 { margin: 0; font-size: 1.08rem; }
+
+        .add-row { display: flex; gap: 10px; margin-bottom: 14px; }
+        .add-row .input { flex: 1; min-width: 0; }
+
+        .player-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+        .player-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            min-height: 56px; padding: 8px 8px 8px 14px; border-radius: 14px;
+            background: var(--surface-2); border: 1px solid var(--line); cursor: pointer;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .player-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+        .player-row .player-name { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .player-row .actions { display: flex; gap: 6px; flex-shrink: 0; }
+        .player-row .select-btn, .player-row .delete-btn {
+            min-width: 44px; height: 40px; padding: 0 12px; border: 0; border-radius: 11px; font-weight: 750;
+        }
+        .player-row .select-btn { background: var(--surface-3); color: var(--text); }
+        .player-row.selected .select-btn { background: var(--accent); color: var(--accent-ink); }
+        .player-row .delete-btn { background: transparent; color: var(--muted); font-size: 1.05rem; }
+        .player-row .delete-btn:not(:disabled):hover { background: var(--danger-soft); color: var(--danger); }
+        .player-row .delete-btn:disabled { opacity: 0.3; cursor: default; }
+        @media (hover: hover) { .player-row:hover { border-color: rgba(0, 230, 118, 0.5); } }
+
+        .active-box { display: flex; flex-wrap: wrap; gap: 8px; min-height: 56px; padding: 10px; border-radius: 14px; border: 1px dashed var(--line-strong); background: rgba(0, 0, 0, 0.15); align-content: flex-start; }
+        .active-box:empty::before { content: "Tippe links bzw. oben auf Spieler, um sie hinzuzufügen."; color: var(--muted); font-size: 0.92rem; padding: 6px; }
+        .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 999px; background: var(--accent-soft); border: 1px solid rgba(0, 230, 118, 0.35); font-weight: 650; }
+        .chip button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.3); color: var(--text); font-size: 1rem; line-height: 1; }
+
+        .form-group { margin-top: 18px; }
+        .form-group > label, .form-label { display: block; margin-bottom: 8px; color: var(--muted); font-weight: 700; font-size: 0.9rem; }
+        .stepper { display: grid; grid-template-columns: 52px 1fr 52px; gap: 8px; align-items: center; }
+        .stepper .input { text-align: center; font-size: 1.2rem; font-weight: 750; }
+        .stepper .btn { padding: 0; font-size: 1.4rem; }
+
+        .start-bar {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+            padding: 12px var(--safe-r) calc(12px + var(--safe-b)) var(--safe-l);
+            background: linear-gradient(to top, var(--bg) 65%, rgba(10, 12, 11, 0));
+        }
+        .start-bar .btn { width: 100%; max-width: 1120px; margin: 0 auto; display: flex; }
+
+        @media (min-width: 860px) {
+            .lobby { grid-template-columns: 1.1fr 1fr; align-items: start; padding-bottom: 28px; }
+            .player-list { max-height: 460px; }
+            .start-bar { position: static; padding: 18px 0 0; background: none; }
+        }
+    </style>
+</head>
+<body>
+    {% set page_title = "Dart Lobby" %}{% set back_url = "" %}{% set nav_key = "dart" %}
+    {% include "_appbar.html" %}
+
+    <main class="page lobby">
+        <section class="card">
+            <div class="step-head"><span class="step-num">1</span><h2>Spieler wählen</h2></div>
+            <div class="add-row">
+                <input class="input" type="text" id="newPlayerName" placeholder="Neuer Spieler …" autocomplete="off" enterkeyhint="done"
+                       onkeydown="if (event.key === 'Enter') createPlayer()">
+                <button class="btn btn-primary" onclick="createPlayer()">＋ Anlegen</button>
+            </div>
+            <div id="playerList" class="player-list"></div>
+        </section>
+
+        <section class="card">
+            <div class="step-head"><span class="step-num">2</span><h2>Match einstellen</h2></div>
+
+            <span class="form-label">Ausgewählte Spieler (Reihenfolge = Wurfreihenfolge)</span>
+            <div id="activeBox" class="active-box"></div>
+
+            <div class="form-group">
+                <span class="form-label">Spielmodus</span>
+                <div class="segmented">
+                    <button id="mode501" class="mode-button active" onclick="selectMode('501')">501</button>
+                    <button id="modeCricket" class="mode-button" onclick="selectMode('cricket')">Cricket</button>
+                </div>
+            </div>
+
+            <div class="form-group" id="legsContainer">
+                <label for="legsToWin">Legs zum Sieg</label>
+                <div class="stepper">
+                    <button type="button" class="btn" onclick="stepLegs(-1)" aria-label="weniger">−</button>
+                    <input class="input" type="number" id="legsToWin" value="1" min="1" inputmode="numeric">
+                    <button type="button" class="btn" onclick="stepLegs(1)" aria-label="mehr">＋</button>
+                </div>
+            </div>
+
+            <div class="start-bar">
+                <button class="btn btn-primary btn-lg" onclick="startGame()">Spiel starten 🚀</button>
+            </div>
+        </section>
+    </main>
+
+    {% if saved_game %}
+    <dialog id="resumeGameDialog" class="dialog resume-dialog" aria-labelledby="resumeGameTitle">
+        <h2 id="resumeGameTitle">Spielstand gefunden</h2>
+        <p id="resumeGameSummary" style="color: var(--text); font-weight: 650;"></p>
+        <p>Möchtest du das Spiel fortsetzen oder einen neuen Spielstand beginnen?</p>
+        <div style="display: grid; gap: 10px; margin-top: 20px;">
+            <button type="button" class="btn btn-primary btn-lg" onclick="resumeSavedGame()">Spiel fortsetzen</button>
+            <button type="button" class="btn" onclick="discardSavedGame()">Neues Spiel beginnen</button>
+        </div>
+    </dialog>
+    {% endif %}
+
+<script>
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`);
+    let selectedPlayers = [];
+    let selectedMode = '501';
+    let allPlayers = {{ players|tojson }};
+    const savedGame = {{ saved_game|tojson }};
+
+    if (savedGame) {
+        const resumeDialog = document.getElementById('resumeGameDialog');
+        const players = savedGame.players.map(player =>
+            `${player.name} (${player.legs} Legs)`
+        ).join(', ');
+        const mode = savedGame.mode === 'cricket' ? 'Cricket' : '501';
+        document.getElementById('resumeGameSummary').textContent =
+            `${mode} · ${players} · ${savedGame.legs_to_win} Legs zum Sieg`;
+        resumeDialog.showModal();
+        resumeDialog.addEventListener('cancel', (event) => event.preventDefault());
+    }
+
+    function resumeSavedGame() {
+        window.location.href = savedGame.mode === 'cricket' ? '/dart/cricket' : '/dart/game';
+    }
+
+    async function discardSavedGame() {
+        const buttons = document.querySelectorAll('#resumeGameDialog button');
+        buttons.forEach(button => button.disabled = true);
+        try {
+            const response = await fetch('/api/game/saved', { method: 'DELETE' });
+            if (!response.ok) {
+                throw new Error(`Spielstand konnte nicht verworfen werden (${response.status}).`);
+            }
+            document.getElementById('resumeGameDialog').close();
+        } catch (error) {
+            buttons.forEach(button => button.disabled = false);
+            alert(error.message);
+        }
+    }
+
+    function renderPlayerList(players) {
+        const list = document.getElementById('playerList');
+        list.innerHTML = '';
+
+        if (!players || players.length === 0) {
+            list.innerHTML = '<div class="empty-state">Keine Spieler vorhanden.</div>';
+            return;
+        }
+
+        players.forEach(player => {
+            const row = document.createElement('div');
+            row.className = 'player-row' + (selectedPlayers.includes(player[1]) ? ' selected' : '');
+
+            const name = document.createElement('span');
+            name.className = 'player-name';
+            name.textContent = `${player[1]} (${player[2]})`;
+
+            const actions = document.createElement('div');
+            actions.className = 'actions';
+
+            const selectBtn = document.createElement('button');
+            selectBtn.className = 'select-btn';
+            selectBtn.type = 'button';
+            selectBtn.textContent = selectedPlayers.includes(player[1]) ? '✓' : '＋';
+            selectBtn.onclick = (event) => {
+                event.stopPropagation();
+                if (selectedPlayers.includes(player[1])) {
+                    removePlayer(player[1]);
+                    return;
+                }
+                addPlayerName(player[1]);
+            };
+
+            const isBot = player[1] === 'Bot';
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'delete-btn';
+            deleteBtn.type = 'button';
+            deleteBtn.textContent = isBot ? '—' : '🗑';
+            deleteBtn.disabled = isBot;
+            deleteBtn.title = isBot ? 'Der Bot kann nicht gelöscht werden.' : 'Spieler löschen';
+            if (!isBot) {
+                deleteBtn.onclick = async (event) => {
+                    event.stopPropagation();
+                    const confirmed = window.confirm(`"${player[1]}" wirklich komplett aus der Datenbank löschen?`);
+                    if (!confirmed) return;
+
+                    const res = await fetch('/api/players/delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: player[1] })
+                    });
+
+                    if (!res.ok) {
+                        alert('Der Spieler konnte nicht gelöscht werden.');
+                        return;
+                    }
+
+                    const data = await res.json();
+                    allPlayers = data.players;
+                    selectedPlayers = selectedPlayers.filter(p => p !== player[1]);
+                    renderChips();
+                    renderPlayerList(allPlayers);
+                };
+            }
+
+            row.onclick = () => {
+                if (selectedPlayers.includes(player[1])) {
+                    removePlayer(player[1]);
+                } else {
+                    addPlayerName(player[1]);
+                }
+            };
+
+            actions.appendChild(selectBtn);
+            actions.appendChild(deleteBtn);
+            row.appendChild(name);
+            row.appendChild(actions);
+            list.appendChild(row);
+        });
+    }
+
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.type === "player_added") {
+            allPlayers = data.players;
+            renderPlayerList(allPlayers);
+        }
+    };
+
+    function selectMode(mode) {
+        if (selectedMode === mode) return;
+        selectedMode = mode;
+        document.getElementById('mode501').classList.toggle('active', mode === '501');
+        document.getElementById('modeCricket').classList.toggle('active', mode === 'cricket');
+        document.getElementById('legsContainer').style.display = mode === '501' ? 'block' : 'none';
+    }
+
+    function stepLegs(delta) {
+        const input = document.getElementById('legsToWin');
+        input.value = Math.max(1, (parseInt(input.value, 10) || 1) + delta);
+    }
+
+    function createPlayer() {
+        const nameInput = document.getElementById("newPlayerName");
+        if (!nameInput.value.trim()) return;
+        ws.send(JSON.stringify({ action: "add_player", name: nameInput.value.trim() }));
+        nameInput.value = "";
+    }
+
+    renderPlayerList(allPlayers);
+
+    function addPlayerName(name) {
+        if (!name || selectedPlayers.includes(name)) return;
+
+        selectedPlayers.push(name);
+        renderChips();
+        renderPlayerList(allPlayers);
+    }
+
+    function removePlayer(name) {
+        selectedPlayers = selectedPlayers.filter(p => p !== name);
+        renderChips();
+        renderPlayerList(allPlayers);
+    }
+
+    function renderChips() {
+        const box = document.getElementById("activeBox");
+        box.innerHTML = "";
+        selectedPlayers.forEach(p => {
+            box.innerHTML += `<div class="chip"><span>${p}</span><button onclick="removePlayer('${p}')">×</button></div>`;
+        });
+    }
+
+    async function startGame() {
+        if (selectedPlayers.length === 0) return alert("Bitte mindestens 1 Spieler auswählen!");
+        const legs = document.getElementById("legsToWin").value;
+
+        const res = await fetch("/api/start-game", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ players: selectedPlayers, legs_to_win: legs, mode: selectedMode })
+        });
+
+        if (res.ok) {
+            if (selectedMode === 'cricket') {
+                window.location.href = "/dart/cricket";
+            } else {
+                window.location.href = "/dart/game";
+            }
+        }
+    }
+</script>
+
+</body>
+</html>

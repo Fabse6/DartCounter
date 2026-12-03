@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Spielerstatistiken</title>
+    {% include "_theme.html" %}
+    <style>
+        .stats-page { max-width: 980px; }
+        .picker { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+        .picker label { color: var(--muted); font-weight: 700; }
+        .picker .select { flex: 1; min-width: 220px; font-size: 1.05rem; font-weight: 650; }
+        .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 18px; }
+        .stat-card { padding: 16px 18px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); min-height: 104px; display: flex; flex-direction: column; justify-content: space-between; }
+        .stat-card:nth-child(-n+2) { background: linear-gradient(150deg, rgba(0, 230, 118, 0.16), var(--surface)); border-color: rgba(0, 230, 118, 0.3); }
+        .stat-label { color: var(--muted); font-size: 0.88rem; font-weight: 600; }
+        .stat-value { margin-top: 8px; font-size: clamp(1.6rem, 5vw, 2.2rem); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+        .stat-card:nth-child(-n+2) .stat-value { color: var(--accent); }
+        .empty-state { margin: 20px 0 0; }
+        @media (min-width: 700px) { .stats-grid { grid-template-columns: repeat(4, 1fr); } }
+    </style>
+</head>
+<body>
+    {% set page_title = "📊 Spielerstatistiken" %}{% set back_url = "/dart" %}{% set nav_key = "stats" %}
+    {% include "_appbar.html" %}
+
+    <main class="page stats-page">
+        <section class="card picker">
+            <label for="playerSelect">Spieler</label>
+            <select id="playerSelect" class="select"></select>
+        </section>
+        <div id="statisticsGrid" class="stats-grid"></div>
+        <p id="emptyState" class="empty-state" hidden>Es sind noch keine Spieler vorhanden.</p>
+    </main>
+
+    <script>
+        const playerStatistics = {{ player_statistics|tojson }};
+        const playerSelect = document.getElementById("playerSelect");
+        const statisticsGrid = document.getElementById("statisticsGrid");
+        const emptyState = document.getElementById("emptyState");
+        const cards = [
+            { label: "Gesamter Average", value: player => player.average.toFixed(2) },
+            { label: "Average der ersten 9 Pfeile", value: player => player.first9_average.toFixed(2) },
+            { label: "180 geworfen", value: player => player.count_180 },
+            { label: "Aufnahmen ab 140", value: player => player.count_140_plus },
+            { label: "Aufnahmen ab 100", value: player => player.count_100_plus },
+            { label: "Legs gespielt", value: player => player.legs_played },
+            { label: "Geworfene Pfeile insgesamt", value: player => player.darts_thrown },
+            { label: "Punkte insgesamt", value: player => player.score }
+        ];
+
+        playerStatistics.forEach((player, index) => {
+            const option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = player.name;
+            playerSelect.appendChild(option);
+        });
+
+        function renderStatistics() {
+            const player = playerStatistics[Number(playerSelect.value)];
+            statisticsGrid.replaceChildren();
+            emptyState.hidden = Boolean(player);
+            playerSelect.disabled = !player;
+            if (!player) return;
+
+            cards.forEach(card => {
+                const element = document.createElement("article");
+                element.className = "stat-card";
+
+                const label = document.createElement("div");
+                label.className = "stat-label";
+                label.textContent = card.label;
+
+                const value = document.createElement("div");
+                value.className = "stat-value";
+                value.textContent = card.value(player);
+
+                element.append(label, value);
+                statisticsGrid.appendChild(element);
+            });
+        }
+
+        playerSelect.addEventListener("change", renderStatistics);
+        renderStatistics();
+    </script>
+</body>
+</html>

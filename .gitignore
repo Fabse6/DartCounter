@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# lokale Daten (Spieler, Spielstände, Kalibrierung, Aufnahmen)
+pc/players.db
+pc/*.db
+pc/dartcam/config.json
+pc/dartcam/config.json.*
+pc/dartcam/config.tmp
+pc/dartcam/records/
+pc/data/
+pc/certs/

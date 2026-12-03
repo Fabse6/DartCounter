@@ -1,0 +1,22 @@
+# Kamera-Stream für den DartCounter. Wird von install.sh eingerichtet.
+[Unit]
+Description=DartCounter Kamera-Stream (MJPEG, Port 8090)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+SupplementaryGroups=video
+WorkingDirectory=__DIR__
+Environment=PYTHONUNBUFFERED=1
+Environment=STREAM_PORT=8090
+Environment=STREAM_WIDTH=1280
+Environment=STREAM_HEIGHT=720
+Environment=STREAM_FPS=15
+ExecStart=/usr/bin/python3 __DIR__/camera_stream.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

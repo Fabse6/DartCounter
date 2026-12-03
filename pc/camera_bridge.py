@@ -1,0 +1,220 @@
+"""Verbindet erkannte Kamera-Würfe mit der bestehenden Spiellogik (dartlogic.dartgame).
+
+Die Spiellogik rechnet pro Aufnahme (3 Pfeile), die Kamera liefert einzelne Pfeile.
+Diese Klasse sammelt deshalb die Pfeile der aktuellen Aufnahme ("offene Aufnahme"),
+lässt sie korrigieren und trägt sie dann über dieselben Aufrufe ein wie die manuelle
+Eingabe:  501 -> game.update_score(summe) (+ game.confirm_checkout(n))
+          Cricket -> game.update_score({"shots": [...]})
+
+Eingetragen wird beim Takeout (Pfeile ziehen) oder per Knopf. Ist die Aufnahme
+vorher vorbei (3 Pfeile, Bust, Checkout), werden weitere Pfeile bis dahin ignoriert.
+
+Kein Import von OpenCV/numpy: die App läuft auch ohne Kamera-Paket.
+"""
+
+from __future__ import annotations
+
+import time
+
+from dartcam.fields import make_segment
+
+CRICKET_TARGETS = {15, 16, 17, 18, 19, 20}
+SERVICE_TIMEOUT_SECONDS = 15
+
+
+class CameraBridge:
+    def __init__(self, game, feature_enabled: bool = True):
+        self.game = game
+        self.feature_enabled = feature_enabled
+        self.enabled = False            # Schalter "Kamera an/aus" im Spiel
+        self.darts: list[dict] = []     # offene Aufnahme
+        self.visit_key = None
+        self.closed_by_reopen = False   # nach "Korrigieren" nur noch per Knopf eintragen
+        self.last_commit = None         # {"darts": [...], "key": ...} für "Korrigieren"
+        self.service_status: dict = {}
+        self.service_seen_at = 0.0
+        self.last_winner = None
+
+    # ---------------------------------------------------------------- Zustand
+
+    def _key(self):
+        """Ändert sich, sobald sich das Spiel anders als durch die offene Aufnahme ändert."""
+        g = self.game
+        return (id(g.active_players), len(g.history), g.current_player_index, g.pending_checkout is None)
+
+    def _sync(self):
+        key = self._key()
+        if key != self.visit_key:
+            self.darts = []
+            self.closed_by_reopen = False
+            self.visit_key = key
+
+    def _game_over(self) -> bool:
+        g = self.game
+        if not g.active_players:
+            return True
+        if g.mode == "501":
+            return any(p.get("legs", 0) >= g.legs_to_win for p in g.active_players)
+        return any(g._has_cricket_winner(p) for p in g.active_players)
+
+    def playable(self) -> bool:
+        return bool(self.game.active_players) and self.game.pending_checkout is None and not self._game_over()
+
+    def visit_status(self):
+        """(fertig?, Grund, Anzahl zählender Pfeile, Summe) der offenen Aufnahme."""
+        total = 0
+        if self.game.mode == "501" and self.game.active_players:
+            remaining = self.game.active_players[self.game.current_player_index]["score"]
+            for index, dart in enumerate(self.darts):
+                total += dart["score"]
+                rest = remaining - total
+                if rest == 0:
+                    return True, "checkout", index + 1, total
+                if rest < 0 or rest == 1:
+                    return True, "bust", index + 1, total
+        else:
+            total = sum(d["score"] for d in self.darts)
+        if len(self.darts) >= 3:
+            return True, "three_darts", 3, total
+        return False, None, len(self.darts), total
+
+    def service_online(self) -> bool:
+        return time.time() - self.service_seen_at < SERVICE_TIMEOUT_SECONDS
+
+    def snapshot(self) -> dict:
+        self._sync()
+        complete, reason, used, total = self.visit_status()
+        g = self.game
+        player = g.active_players[g.current_player_index]["name"] if g.active_players else None
+        state = {
+            "type": "camera",
+            "feature": self.feature_enabled,
+            "enabled": self.enabled,
+            "service_online": self.service_online(),
+            "service": self.service_status if self.service_online() else {},
+            "playable": self.playable(),
+            "mode": g.mode,
+            "player": player,
+            "darts": self.darts,
+            "complete": complete or self.closed_by_reopen,
+            "reason": reason,
+            "counting_darts": used,
+            "visit_total": total,
+            "can_reopen": self.last_commit is not None and self.last_commit["key"] == self._key(),
+            "winner": self.last_winner if self._game_over() else None,
+        }
+        if g.mode == "501" and g.active_players:
+            state["remaining"] = g.active_players[g.current_player_index]["score"]
+        return state
+
+    def update_service_status(self, status: dict | None):
+        self.service_seen_at = time.time()
+        if isinstance(status, dict):
+            self.service_status = status
+
+    # -------------------------------------------------------------- Ereignisse
+
+    def handle_event(self, event: dict):
+        """Ereignis vom Kamera-Dienst. Liefert einen neuen Spielzustand, falls eingetragen wurde."""
+        self.update_service_status(event.get("status"))
+        kind = event.get("type")
+        if kind == "dart":
+            self.add_detected_dart(event.get("number"), event.get("multiplier"))
+            return None
+        if kind == "takeout":
+            return self.handle_takeout()
+        return None
+
+    def add_detected_dart(self, number, multiplier) -> bool:
+        self._sync()
+        if not (self.feature_enabled and self.enabled and self.playable()):
+            return False
+        complete, *_ = self.visit_status()
+        if complete or self.closed_by_reopen:
+            return False
+        try:
+            dart = make_segment(number, multiplier)
+        except (TypeError, ValueError):
+            return False
+        self.darts.append({**dart, "source": "camera"})
+        return True
+
+    def handle_takeout(self):
+        self._sync()
+        if not (self.feature_enabled and self.enabled and self.playable()) or not self.darts:
+            return None
+        return self.commit()
+
+    # ------------------------------------------------------------ Bedienung
+
+    def set_enabled(self, enabled: bool):
+        self.enabled = bool(enabled) and self.feature_enabled
+        self._sync()
+        self.darts = []
+
+    def edit(self, index: int, number, multiplier):
+        """Pfeil korrigieren; index == Anzahl Pfeile fügt einen fehlenden Pfeil hinzu."""
+        self._sync()
+        dart = make_segment(number, multiplier)
+        index = int(index)
+        if 0 <= index < len(self.darts):
+            self.darts[index] = {**dart, "source": "edited"}
+        elif index == len(self.darts) and len(self.darts) < 3:
+            self.darts.append({**dart, "source": "edited"})
+        else:
+            raise ValueError("Ungültiger Pfeil.")
+
+    def delete(self, index: int):
+        self._sync()
+        index = int(index)
+        if not 0 <= index < len(self.darts):
+            raise ValueError("Ungültiger Pfeil.")
+        self.darts.pop(index)
+
+    def clear(self):
+        self._sync()
+        self.darts = []
+        self.closed_by_reopen = False
+
+    def commit(self):
+        """Trägt die offene Aufnahme über die normale Spiellogik ein."""
+        self._sync()
+        if not self.playable():
+            return None
+        _, reason, used, total = self.visit_status()
+        darts = list(self.darts[:used]) if reason in ("checkout", "bust") else list(self.darts)
+
+        if self.game.mode == "501":
+            state = self.game.update_score(total)
+            if self.game.pending_checkout is not None:
+                state = self.game.confirm_checkout(max(1, min(3, len(darts))))
+        else:
+            shots = [self._cricket_shot(d) for d in darts] or [{"target": "miss", "multiplier": 0}]
+            state = self.game.update_score({"shots": shots})
+
+        self.last_winner = (state or {}).get("winner")
+        self.darts = []
+        self.closed_by_reopen = False
+        self.visit_key = self._key()
+        self.last_commit = {"darts": darts, "key": self.visit_key}
+        return state
+
+    def reopen(self):
+        """Letzte Kamera-Aufnahme zurücknehmen und wieder zum Korrigieren öffnen."""
+        if self.last_commit is None or self.last_commit["key"] != self._key() or not self.game.history:
+            raise ValueError("Die letzte Aufnahme kann nicht mehr geöffnet werden.")
+        state = self.game.go_back()
+        self.visit_key = self._key()
+        self.darts = list(self.last_commit["darts"])
+        self.closed_by_reopen = True
+        self.last_commit = None
+        self.last_winner = None
+        return state
+
+    @staticmethod
+    def _cricket_shot(dart):
+        if dart["number"] in CRICKET_TARGETS:
+            return {"target": str(dart["number"]), "multiplier": dart["multiplier"]}
+        if dart["number"] == 25:
+            return {"target": "bull", "multiplier": dart["multiplier"]}
+        return {"target": "miss", "multiplier": 0}

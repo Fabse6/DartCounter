@@ -1,0 +1,90 @@
+[
+ {
+  "file": "board_top_2026-11-29.jpg",
+  "calibration_points": [
+   [
+    305.57,
+    574.65
+   ],
+   [
+    649.87,
+    752.87
+   ],
+   [
+    432.71,
+    936.79
+   ],
+   [
+    155.45,
+    844.35
+   ]
+  ],
+  "note": "Handy \u00fcber der Scheibe, Bild 180\u00b0 gedreht, leere Scheibe"
+ },
+ {
+  "file": "board_top_2026-11-29_b0.jpg",
+  "calibration_points": [
+   [
+    271.24,
+    543.14
+   ],
+   [
+    584.94,
+    782.52
+   ],
+   [
+    351.91,
+    918.12
+   ],
+   [
+    99.13,
+    776.34
+   ]
+  ],
+  "note": "leere Scheibe aus Aufzeichnung, zweite Handyposition"
+ },
+ {
+  "file": "board_top_2026-11-29_b1.jpg",
+  "calibration_points": [
+   [
+    270.96,
+    543.48
+   ],
+   [
+    584.5,
+    783.57
+   ],
+   [
+    351.2,
+    919.0
+   ],
+   [
+    98.52,
+    776.68
+   ]
+  ],
+  "note": "leere Scheibe aus Aufzeichnung, zweite Handyposition"
+ },
+ {
+  "file": "board_top_2026-11-29_b2.jpg",
+  "calibration_points": [
+   [
+    270.92,
+    544.09
+   ],
+   [
+    584.62,
+    784.55
+   ],
+   [
+    351.07,
+    920.16
+   ],
+   [
+    98.19,
+    777.5
+   ]
+  ],
+  "note": "leere Scheibe aus Aufzeichnung, zweite Handyposition"
+ }
+]

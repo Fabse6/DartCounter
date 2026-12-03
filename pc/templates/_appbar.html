@@ -1,0 +1,23 @@
+<!-- Kopfleiste + Menü. Variablen (per Jinja-set in der Seite): page_title, back_url, nav_key -->
+<header class="app-bar">
+    {% if back_url %}
+    <a class="icon-btn" href="{{ back_url }}" aria-label="Zurück">‹</a>
+    {% endif %}
+    <h1>{{ page_title }}</h1>
+    <button class="icon-btn" type="button" onclick="hcToggleNav(true)" aria-label="Menü öffnen">☰</button>
+</header>
+<div class="nav-scrim" onclick="hcToggleNav(false)"></div>
+<nav class="nav-drawer" aria-label="Hauptmenü">
+    <div class="nav-head">
+        <strong>Menü</strong>
+        <button class="icon-btn" type="button" onclick="hcToggleNav(false)" aria-label="Menü schließen">✕</button>
+    </div>
+    <div class="nav-group">DartCounter</div>
+    <a class="nav-link {{ 'current' if nav_key == 'dart' }}" href="/dart"><span class="nav-ico">🎯</span>Dart Lobby</a>
+    <a class="nav-link {{ 'current' if nav_key == 'stats' }}" href="/stats"><span class="nav-ico">📊</span>Spielerstatistiken</a>
+    <a class="nav-link {{ 'current' if nav_key == 'camera' }}" href="/dart/camera"><span class="nav-ico">📷</span>Kamera einrichten</a>
+</nav>
+<script>
+    function hcToggleNav(open) { document.body.classList.toggle("nav-open", open); }
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") hcToggleNav(false); });
+</script>

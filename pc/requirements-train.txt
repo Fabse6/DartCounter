@@ -1,0 +1,4 @@
+# Nur zum Nachtrainieren des Netzes (tools/tipnet), nicht zum Spielen nötig
+-r requirements.txt
+torch
+onnx

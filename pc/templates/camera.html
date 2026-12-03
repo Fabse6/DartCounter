@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Kamera einrichten</title>
+    {% include "_theme.html" %}
+    <style>
+        main.page { max-width: 1000px; }
+        section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
+        h2 { margin: 0 0 12px; font-size: 1.15rem; color: var(--accent); }
+        p.hint { color: var(--muted); margin: 6px 0 12px; line-height: 1.5; }
+        .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+        section button { min-height: 44px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-3); color: var(--text); font-weight: 700; }
+        section button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+        section button.active { outline: 2px solid var(--accent); }
+        section button:disabled { opacity: 0.4; cursor: default; }
+        label.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+        .stage { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; min-height: 120px; }
+        .stage img { display: block; width: 100%; height: auto; }
+        .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+        .stage .empty { padding: 40px 16px; text-align: center; color: #888; }
+        .steps { display: flex; flex-wrap: wrap; gap: 8px; }
+        .step { padding: 6px 12px; border-radius: 999px; background: #222; color: #aaa; font-weight: 600; }
+        .step.done { background: #16321f; color: var(--accent); }
+        .step.next { outline: 2px solid var(--warn); color: #fff; }
+        .status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+        .status-item { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
+        .status-item span { display: block; color: #888; font-size: 0.8rem; }
+        .ok { color: var(--accent); } .warn { color: var(--warn); }
+        .msg { min-height: 1.3em; margin-top: 8px; color: var(--warn); }
+        form.settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+        .field label { display: block; font-weight: 600; margin-bottom: 4px; }
+        .field small { display: block; color: #888; margin-top: 4px; line-height: 1.35; }
+        .field input, .field select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #333; background: var(--surface-2); color: #fff; font: inherit; }
+        pre { background: var(--surface-2); border-radius: 12px; padding: 12px; overflow-x: auto; font-size: 0.85rem; margin: 10px 0 0; }
+    </style>
+</head>
+<body>
+{% set page_title = "📷 Kamera einrichten" %}{% set back_url = "/dart" %}{% set nav_key = "camera" %}
+{% include "_appbar.html" %}
+<main class="page">
+
+    <section style="margin-top: 0;">
+        <h2>Status</h2>
+        <div class="status-grid" id="statusGrid"><div class="status-item">Lade …</div></div>
+        <div class="row">
+            <button type="button" onclick="resetReference()">Referenzbild zurücksetzen (Scheibe leer)</button>
+            <a href="/dart/camera/handy"><button type="button">📱 Handy als Kamera</button></a>
+        </div>
+        <div class="msg" id="statusMsg"></div>
+    </section>
+
+    <section>
+        <h2>1. Kalibrierung</h2>
+        <p class="hint">
+            Pfeile aus der Scheibe ziehen, „Neues Bild“ drücken, dann „Punkte setzen“ und nacheinander die
+            <strong>äußere Kante des Doppelrings</strong> jeweils mittig im Segment anklicken:
+            <strong>20</strong>, <strong>6</strong>, <strong>3</strong>, <strong>11</strong> – egal wo sie im Bild liegen
+            (hängt die Kamera über der Scheibe, ist die 20 unten; dann ggf. unter Einstellungen „Bild drehen“ = 180).
+            Die Punkte müssen nur ungefähr sitzen: Beim Speichern wird die Kalibrierung automatisch am Bild feinjustiert.
+            Danach mit „Feldgrenzen einblenden“ prüfen. Mit „Feld testen“ zeigt ein Klick, welches Feld erkannt würde.
+            Ist das Handy etwas verrutscht, reicht „Nachjustieren“ (Scheibe dabei ohne Pfeile).
+        </p>
+        <div class="steps" id="steps"></div>
+        <div class="row">
+            <button type="button" onclick="loadSnapshot()">Neues Bild</button>
+            <button type="button" id="modePoints" onclick="setMode('points')">Punkte setzen</button>
+            <button type="button" id="modeTest" onclick="setMode('test')">Feld testen</button>
+            <button type="button" class="primary" id="saveCalibration" onclick="saveCalibration()" disabled>Speichern</button>
+            <button type="button" id="refineCalibration" onclick="refineCalibration()">🎯 Nachjustieren</button>
+            <label class="check"><input type="checkbox" id="autoRefine" checked> automatisch feinjustieren</label>
+            <label class="check"><input type="checkbox" id="overlay" onchange="loadSnapshot()"> Feldgrenzen einblenden</label>
+            <label class="check"><input type="checkbox" id="liveSnapshot"> Live</label>
+        </div>
+        <div class="stage" id="stage">
+            <img id="snapshot" alt="Kamerabild">
+            <canvas id="canvas"></canvas>
+        </div>
+        <div class="msg" id="calibMsg"></div>
+    </section>
+
+    <section>
+        <h2>2. Letzte Erkennung</h2>
+        <p class="hint">Grün = erkannte Kontur, blau = Pfeilachse (fitLine), magenta = per Schaft-Suche verlängert, gelb = Spitze (weißer Kreis = klassische Spitze, wenn das Netz übernommen hat). Bei CAMERA_SIDE = auto wird die Kameraposition aus der Kalibrierung berechnet; die Spitze ist das Pfeilende, das auf der Scheibe näher zur Kamera liegt. Passt sie trotzdem nicht, „Spitzen-Korrektur“ anpassen.</p>
+        <div class="row">
+            <button type="button" onclick="loadDebug()">Aktualisieren</button>
+            <label class="check"><input type="checkbox" id="liveDebug" checked> automatisch aktualisieren</label>
+        </div>
+        <div class="stage"><img id="debug" alt="Letzte Erkennung"></div>
+        <pre id="detection">Noch keine Erkennung.</pre>
+    </section>
+
+    <section>
+        <h2>3. Einstellungen</h2>
+        <p class="hint">Werte werden in <code>dartcam/config.json</code> gespeichert und sofort übernommen.</p>
+        <form class="settings" id="settings" onsubmit="saveSettings(event)"></form>
+        <div class="row"><button type="submit" form="settings" class="primary">Einstellungen speichern</button></div>
+        <div class="msg" id="settingsMsg"></div>
+    </section>
+</main>
+
+<script>
+    const NAMES = ["20", "6", "3", "11"];
+    const img = document.getElementById("snapshot");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    let mode = null;
+    let points = [];
+    let savedPoints = null;
+    let testResult = null;
+    let configFields = [];
+
+    async function api(url, options = {}) {
+        const response = await fetch(url, {
+            headers: { "Content-Type": "application/json" },
+            ...options,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Fehler ${response.status}`);
+        return data;
+    }
+
+    // ---------- Status
+    async function loadStatus() {
+        try {
+            const s = await api("/api/camera/status?full=1");
+            const d = s.service_details;
+            const items = [];
+            if (!d) {
+                items.push(["Kamera-Dienst", `<span class="warn">${s.service_error || "nicht erreichbar"}</span>`]);
+            } else {
+                items.push(["Quelle", (d.camera_name || "").startsWith("Handy") || (!d.camera_ok && d.camera_source === "browser")
+                    ? `📱 Handy – auf dem Handy <b>https://${esc(location.hostname)}:8443/dart/camera/handy</b> öffnen`
+                    : `📷 ${esc(d.camera_name || "Raspberry Pi (Stream)")}`]);
+                items.push(["Kamera", d.camera_ok ? `<span class="ok">${esc(d.camera_name)}</span>` : `<span class="warn">${esc(d.error || "keine Kamera")}</span>`]);
+                items.push(["Kalibriert", d.calibrated ? '<span class="ok">ja</span>' : `<span class="warn">${esc(d.calibration_warning || "nein")}</span>`]);
+                items.push(["Bildgröße", d.frame_size ? d.frame_size.join(" × ") : "-"]);
+                items.push(["Bilder/s", d.fps]);
+                items.push(["Pfeile in der Scheibe", d.darts_in_board]);
+                items.push(["Neuronales Netz", d.tipnet === "aktiv" ? '<span class="ok">aktiv</span>' : esc(d.tipnet || "-")]);
+                savedPoints = d.calibration_points;
+                const det = d.last_detection;
+                document.getElementById("detection").textContent = det ? JSON.stringify(det, null, 2) : "Noch keine Erkennung.";
+            }
+            items.push(["Kamera im Spiel", s.enabled ? '<span class="ok">an</span>' : "aus"]);
+            document.getElementById("statusGrid").innerHTML = items
+                .map(([k, v]) => `<div class="status-item"><span>${k}</span>${v}</div>`).join("");
+            draw();
+        } catch (e) {
+            document.getElementById("statusMsg").textContent = e.message;
+        }
+    }
+
+    function esc(text) {
+        return String(text ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+
+    async function resetReference() {
+        try {
+            await api("/api/camera/reset", { method: "POST", body: "{}" });
+            document.getElementById("statusMsg").textContent = "Referenzbild zurückgesetzt.";
+            loadStatus();
+        } catch (e) {
+            document.getElementById("statusMsg").textContent = e.message;
+        }
+    }
+
+    // ---------- Snapshot + Kalibrierung
+    function loadSnapshot() {
+        const overlay = document.getElementById("overlay").checked ? 1 : 0;
+        img.src = `/api/camera/snapshot.jpg?overlay=${overlay}&t=${Date.now()}`;
+    }
+    img.onload = () => { document.getElementById("calibMsg").textContent = ""; draw(); };
+    img.onerror = () => { document.getElementById("calibMsg").textContent = "Kein Kamerabild – läuft der Kamera-Dienst und ist eine Kamera angeschlossen?"; };
+
+    function setMode(newMode) {
+        mode = mode === newMode ? null : newMode;
+        if (mode === "points") { points = []; testResult = null; }
+        document.getElementById("modePoints").classList.toggle("active", mode === "points");
+        document.getElementById("modeTest").classList.toggle("active", mode === "test");
+        renderSteps();
+        draw();
+    }
+
+    function renderSteps() {
+        document.getElementById("steps").innerHTML = NAMES.map((n, i) => {
+            const cls = i < points.length ? "done" : (mode === "points" && i === points.length ? "next" : "");
+            return `<span class="step ${cls}">${i + 1}. Segment ${n}</span>`;
+        }).join("");
+        document.getElementById("saveCalibration").disabled = points.length !== 4;
+    }
+
+    function imagePoint(event) {
+        const rect = img.getBoundingClientRect();
+        return [
+            (event.clientX - rect.left) * img.naturalWidth / rect.width,
+            (event.clientY - rect.top) * img.naturalHeight / rect.height,
+        ];
+    }
+
+    canvas.addEventListener("click", async (event) => {
+        if (!img.naturalWidth) return;
+        const p = imagePoint(event);
+        if (mode === "points" && points.length < 4) {
+            points.push(p);
+            if (points.length === 4) mode = null;
+            document.getElementById("modePoints").classList.toggle("active", mode === "points");
+            renderSteps();
+            draw();
+        } else if (mode === "test") {
+            try {
+                const r = await api(`/api/camera/score?x=${p[0].toFixed(1)}&y=${p[1].toFixed(1)}`);
+                testResult = { p, text: `${r.label} (${r.score})` };
+                document.getElementById("calibMsg").textContent = `Klick = ${r.label}, ${r.score} Punkte (x ${r.x_mm} mm, y ${r.y_mm} mm)`;
+            } catch (e) {
+                document.getElementById("calibMsg").textContent = e.message;
+            }
+            draw();
+        }
+    });
+
+    function draw() {
+        if (!img.naturalWidth) return;
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const scale = Math.max(1, img.naturalWidth / 800);
+        const marker = (p, label, color) => {
+            ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2 * scale;
+            ctx.beginPath(); ctx.arc(p[0], p[1], 8 * scale, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(p[0] - 14 * scale, p[1]); ctx.lineTo(p[0] + 14 * scale, p[1]);
+            ctx.moveTo(p[0], p[1] - 14 * scale); ctx.lineTo(p[0], p[1] + 14 * scale); ctx.stroke();
+            ctx.font = `bold ${16 * scale}px Inter, sans-serif`;
+            ctx.lineWidth = 4 * scale; ctx.strokeStyle = "#000";
+            ctx.strokeText(label, p[0] + 12 * scale, p[1] - 12 * scale);
+            ctx.fillText(label, p[0] + 12 * scale, p[1] - 12 * scale);
+        };
+        if (points.length === 0 && savedPoints) savedPoints.forEach((p, i) => marker(p, NAMES[i], "#888"));
+        points.forEach((p, i) => marker(p, NAMES[i], "var(--accent)"));
+        if (testResult) marker(testResult.p, testResult.text, "#ffeb3b");
+    }
+
+    function refineText(r) {
+        if (r.refined) return `Automatisch feinjustiert (Übereinstimmung ${r.score_before} → ${r.score}, max. ${r.shift_mm} mm verschoben).`;
+        return r.reason ? `Nicht feinjustiert: ${r.reason}.` : "";
+    }
+
+    async function refineCalibration() {
+        const msg = document.getElementById("calibMsg");
+        msg.textContent = "Justiere nach …";
+        try {
+            const r = await api("/api/camera/calibration/refine", { method: "POST", body: "{}" });
+            msg.textContent = refineText(r);
+            document.getElementById("overlay").checked = true;
+            loadSnapshot();
+            loadStatus();
+        } catch (e) {
+            msg.textContent = e.message;
+        }
+    }
+
+    async function saveCalibration() {
+        try {
+            document.getElementById("calibMsg").textContent = "Speichere …";
+            const refine = document.getElementById("autoRefine").checked;
+            const r = await api("/api/camera/calibration", { method: "POST", body: JSON.stringify({ points, refine }) });
+            document.getElementById("calibMsg").textContent = `Kalibrierung gespeichert. ${refineText(r)} Prüfe jetzt die Feldgrenzen.`;
+            points = [];
+            renderSteps();
+            document.getElementById("overlay").checked = true;
+            loadSnapshot();
+            loadStatus();
+        } catch (e) {
+            document.getElementById("calibMsg").textContent = e.message;
+        }
+    }
+
+    // ---------- Debug
+    const debugImg = document.getElementById("debug");
+    function loadDebug() { debugImg.src = `/api/camera/debug.jpg?t=${Date.now()}`; }
+    debugImg.onerror = () => { debugImg.removeAttribute("src"); };
+
+    // ---------- Einstellungen
+    async function loadSettings() {
+        try {
+            const data = await api("/api/camera/config");
+            configFields = data.fields;
+            const form = document.getElementById("settings");
+            form.innerHTML = "";
+            for (const f of data.fields) {
+                const wrap = document.createElement("div");
+                wrap.className = "field";
+                const label = document.createElement("label");
+                label.textContent = f.label;
+                label.htmlFor = `cfg_${f.key}`;
+                let input;
+                if (f.type === "select") {
+                    input = document.createElement("select");
+                    for (const o of f.options) input.add(new Option(o, o));
+                } else {
+                    input = document.createElement("input");
+                    input.type = f.type === "str" ? "text" : "number";
+                    if (f.type === "float") input.step = f.step ?? "any";
+                    if (f.min !== undefined) input.min = f.min;
+                    if (f.max !== undefined) input.max = f.max;
+                }
+                input.id = `cfg_${f.key}`;
+                input.name = f.key;
+                input.value = data.values[f.key];
+                const help = document.createElement("small");
+                help.textContent = f.help || "";
+                wrap.append(label, input, help);
+                form.appendChild(wrap);
+            }
+        } catch (e) {
+            document.getElementById("settingsMsg").textContent = e.message;
+        }
+    }
+
+    async function saveSettings(event) {
+        event.preventDefault();
+        const changes = {};
+        for (const f of configFields) {
+            const value = document.getElementById(`cfg_${f.key}`).value;
+            changes[f.key] = f.type === "int" ? parseInt(value, 10) : f.type === "float" ? parseFloat(value) : value;
+        }
+        try {
+            await api("/api/camera/config", { method: "POST", body: JSON.stringify(changes) });
+            document.getElementById("settingsMsg").textContent = "Gespeichert.";
+            loadSettings();
+            loadStatus();
+        } catch (e) {
+            document.getElementById("settingsMsg").textContent = e.message;
+        }
+    }
+
+    // ---------- Start
+    renderSteps();
+    loadStatus();
+    loadSnapshot();
+    loadDebug();
+    loadSettings();
+    setInterval(() => {
+        loadStatus();
+        if (document.getElementById("liveDebug").checked) loadDebug();
+    }, 2000);
+    setInterval(() => {
+        if (document.getElementById("liveSnapshot").checked && mode === null) loadSnapshot();
+    }, 1000);
+</script>
+</body>
+</html>
