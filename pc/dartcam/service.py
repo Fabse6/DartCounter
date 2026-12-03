@@ -43,9 +43,7 @@ CAMERA_KEYS = {"usb_device", "width", "height", "stream_url"}
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 HEARTBEAT_SECONDS = 5
 # Aufzeichnung der letzten Würfe (leer = aus)
-_record_env = os.getenv("DARTCAM_RECORD_DIR", str(Path(__file__).with_name("records")))
-RECORD_DIR = Path(_record_env) if _record_env else None
-RECORD_KEEP = 60
+from .records import RECORD_DIR, cleanup as cleanup_records, new_stamp  # noqa: E402
 AUTO_REFINE_DELAY = 2.0          # Sekunden nach dem Takeout
 AUTO_REFINE_MAX_SHIFT_MM = 35.0  # größere Sprünge nur per Hand
 ROTATE_CODES = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
@@ -189,10 +187,10 @@ class CameraService:
                     self.detector.homography_tracked = False
                     self._save_tracked_calibration(frame.shape)
                 for event in events:
+                    if event.get("type") == "dart":
+                        event["record"] = self._record()  # Bild zum Wurf, für Korrektur-Labels
                     print(f"[dartcam] Ereignis: {event.get('type')} {event.get('label', '')}")
                     self._queue_event(event)
-                if any(e.get("type") == "dart" for e in events):
-                    self._record()
                 if any(e.get("type") == "takeout" for e in events):
                     self._refine_due = time.time() + AUTO_REFINE_DELAY
                 self._maybe_auto_refine(frame)
@@ -255,27 +253,26 @@ class CameraService:
             self._refining = False
 
     def _record(self):
-        """Referenz + Bild jedes Wurfs speichern (die letzten RECORD_KEEP), zum Nachtunen."""
+        """Referenz + Bild jedes Wurfs speichern, zum Nachtrainieren. Liefert den Stempel oder None."""
         if not RECORD_DIR:
-            return
+            return None
         reference, frame = self.detector.last_pair or (None, None)
         if reference is None or frame is None:
-            return
+            return None
         try:
             RECORD_DIR.mkdir(parents=True, exist_ok=True)
-            stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+            stamp = new_stamp()
             cv2.imwrite(str(RECORD_DIR / f"{stamp}_ref.jpg"), reference, [cv2.IMWRITE_JPEG_QUALITY, 92])
             cv2.imwrite(str(RECORD_DIR / f"{stamp}_cur.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
             detection = dict(self.detector.last_detection or {})
             detection.pop("contour", None)
             detection["calibration_points"] = self.config.get("calibration_points")
             (RECORD_DIR / f"{stamp}.json").write_text(json.dumps(detection), encoding="utf-8")
-            files = sorted(RECORD_DIR.glob("*.json"))
-            for old in files[:-RECORD_KEEP]:
-                for suffix in (".json", "_ref.jpg", "_cur.jpg"):
-                    old.with_name(old.stem + suffix).unlink(missing_ok=True)
+            cleanup_records()
+            return stamp
         except OSError as exc:
             print(f"[dartcam] Aufzeichnung fehlgeschlagen: {exc}")
+            return None
 
     def _close_camera(self):
         if self.camera is not None:

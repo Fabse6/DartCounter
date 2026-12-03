@@ -1,9 +1,28 @@
 """Tests: Kamera-Würfe laufen über die normale Spiellogik (kein OpenCV nötig)."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from camera_bridge import CameraBridge
+from dartcam import records
 from dartlogic import dartgame
+
+_TMP = None
+_ORIGINAL_RECORD_DIR = records.RECORD_DIR
+
+
+def setUpModule():
+    """Labels der Tests nie in den echten Aufnahme-Ordner schreiben."""
+    global _TMP
+    _TMP = tempfile.TemporaryDirectory()
+    records.RECORD_DIR = Path(_TMP.name)
+
+
+def tearDownModule():
+    records.RECORD_DIR = _ORIGINAL_RECORD_DIR
+    _TMP.cleanup()
 
 
 def new_game(mode="501", players=("Alice", "Bob"), legs=1):
@@ -16,6 +35,42 @@ def new_game(mode="501", players=("Alice", "Bob"), legs=1):
 
 def dart(bridge, number, multiplier=1):
     return bridge.handle_event({"type": "dart", "number": number, "multiplier": multiplier})
+
+
+class TestLabels(unittest.TestCase):
+    def setUp(self):
+        for f in records.RECORD_DIR.iterdir():
+            f.unlink()
+        for stamp in ("a", "b", "c"):
+            (records.RECORD_DIR / f"{stamp}.json").write_text("{}")
+        self.game = new_game()
+        self.bridge = CameraBridge(self.game)
+        self.bridge.set_enabled(True)
+
+    def label(self, stamp):
+        return json.loads((records.RECORD_DIR / f"{stamp}.label.json").read_text())
+
+    def test_corrections_are_linked_to_the_recorded_image(self):
+        for number, mult, stamp in ((20, 3, "a"), (5, 1, "b"), (1, 1, "c")):
+            self.bridge.handle_event({"type": "dart", "number": number, "multiplier": mult, "record": stamp})
+        self.bridge.edit(1, 20, 1)   # erkannt S5, richtig S20
+        self.bridge.delete(2)        # Fehlerkennung
+        self.bridge.edit(2, 19, 1)   # verpasster Pfeil von Hand ergänzt
+        self.bridge.commit()
+        self.assertEqual((self.label("a")["status"], self.label("a")["truth"]), ("bestätigt", "T20"))
+        self.assertEqual((self.label("b")["detected"], self.label("b")["truth"]), ("S5", "S20"))
+        self.assertEqual(self.label("b")["status"], "korrigiert")
+        self.assertEqual(self.label("c")["status"], "kein Pfeil")
+        lines = [json.loads(x) for x in (records.RECORD_DIR / "labels.jsonl").read_text().splitlines()]
+        self.assertIn(("verpasst", "S19"), [(x["status"], x["truth"]) for x in lines])
+        self.assertEqual(self.game.active_players[0]["score"], 501 - 60 - 20 - 19)
+
+    def test_labeled_records_survive_cleanup(self):
+        self.bridge.handle_event({"type": "dart", "number": 20, "multiplier": 1, "record": "a"})
+        self.bridge.commit()
+        records.cleanup(keep=0)
+        self.assertTrue((records.RECORD_DIR / "a.json").exists())
+        self.assertFalse((records.RECORD_DIR / "b.json").exists())
 
 
 class TestCameraBridge501(unittest.TestCase):

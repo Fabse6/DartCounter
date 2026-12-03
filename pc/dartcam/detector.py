@@ -409,6 +409,15 @@ class DartDetector:
         if confidence < float(self.cfg.get("ml_min_confidence", 0.3)):
             tip["tip_source"] = "klassisch (Netz unsicher)"
             return tip
+        # Die Spitze muss auf dem Pfeil liegen, also auf veränderten Pixeln. Liegt der Netz-Punkt
+        # auf unveränderter Scheibe (kommt bei ungewohnter Kameraperspektive vor), gilt klassisch.
+        on_dart_net = self._changed_near(point, frame, reference_color)
+        on_dart_classic = self._changed_near(tip["tip_classic_px"], frame, reference_color)
+        tip["tip_ml_on_dart"] = on_dart_net
+        if on_dart_net is not None and on_dart_net < self.ON_DART_MIN_PIXELS \
+                and (on_dart_classic or 0) >= self.ON_DART_MIN_PIXELS:
+            tip["tip_source"] = "klassisch (Netz neben dem Pfeil)"
+            return tip
         mm = geometry.apply_homography(self.h, point)
         offset = float(self.cfg.get("tip_offset_mm", 0.0))
         tail_mm = geometry.apply_homography(self.h, np.array(tip["tail_px"], dtype=float))
@@ -422,6 +431,25 @@ class DartDetector:
             tip_source="Netz",
         )
         return tip
+
+    ON_DART_RADIUS_PX = 8
+    ON_DART_MIN_PIXELS = 6
+
+    def _changed_near(self, point, frame, reference_color):
+        """Anzahl veränderter Pixel (empfindliche Differenz) um `point`, oder None ohne Referenz."""
+        if reference_color is None or frame is None:
+            return None
+        current = self._soften(frame)
+        if current.shape != reference_color.shape:
+            return None
+        r = self.ON_DART_RADIUS_PX
+        x, y = int(round(point[0])), int(round(point[1]))
+        h, w = current.shape[:2]
+        x0, x1, y0, y1 = max(0, x - r), min(w, x + r + 1), max(0, y - r), min(h, y + r + 1)
+        if x0 >= x1 or y0 >= y1:
+            return 0
+        diff = cv2.absdiff(current[y0:y1, x0:x1], reference_color[y0:y1, x0:x1]).max(axis=2)
+        return int((diff > int(self.cfg.get("tip_search_threshold", 18))).sum())
 
     def vanishing_point(self):
         """Bildpunkt, auf den alle Pfeilachsen zulaufen (Fluchtpunkt der Scheibennormalen), oder None."""
@@ -534,6 +562,17 @@ class DartDetector:
 
         direction = np.array([vx, vy], dtype=float)
         origin = np.array([x0, y0], dtype=float)
+        # Ist nur der Flight zu sehen (breiter als lang), liegt die angepasste Achse quer.
+        # Jede Pfeilachse zeigt im Bild ungefähr zum Fluchtpunkt: dann diese Richtung nehmen.
+        vanish = self.vanishing_point()
+        axis_replaced = False
+        if vanish is not None:
+            center = pixels.mean(axis=0)
+            to_vanish = vanish - center
+            if np.linalg.norm(to_vanish) > 1e-6:
+                to_vanish /= np.linalg.norm(to_vanish)
+                if abs(float(direction @ to_vanish)) < math.cos(math.radians(self.GATHER_MAX_ANGLE_DEG)):
+                    direction, origin, axis_replaced = to_vanish, center, True
         projection = (pixels - origin) @ direction
         ends_px = [origin + direction * projection.min(), origin + direction * projection.max()]
         ends_mm = [geometry.apply_homography(self.h, p) for p in ends_px]
@@ -564,6 +603,7 @@ class DartDetector:
             "tail_px": [round(float(tail_px[0]), 1), round(float(tail_px[1]), 1)],
             "blob_tip_px": [round(float(blob_tip_px[0]), 1), round(float(blob_tip_px[1]), 1)],
             "tip_extended_px": int(extended),
+            "axis_from_vanishing_point": axis_replaced,
             "segment": geometry.score_from_mm(float(tip[0]), float(tip[1])),
         }
         if foot is not None:

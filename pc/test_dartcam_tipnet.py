@@ -82,7 +82,7 @@ class TestDetectorIntegration(unittest.TestCase):
     def mm_to_px(self, x, y):
         return int(round(self.CENTER + x * self.SCALE)), int(round(self.CENTER - y * self.SCALE))
 
-    def run_throw(self, net, **cfg):
+    def run_throw(self, net, mark_net_point=True, **cfg):
         h = geometry.homography_from_calibration(
             [self.mm_to_px(*p) for p in [(0, 170), (170, 0), (0, -170), (-170, 0)]])
         detector = DartDetector({**DEFAULTS, "calm_frames": 3, "camera_side": "bottom", **cfg}, h, tipnet=net)
@@ -91,6 +91,8 @@ class TestDetectorIntegration(unittest.TestCase):
             detector.process(board)
         frame = board.copy()
         cv2.line(frame, self.mm_to_px(0, 103), self.mm_to_px(0, 148), (230, 230, 230), 5)
+        if mark_net_point and net is not None:  # dort, wo das Netz die Spitze sieht, ist auch etwas
+            cv2.circle(frame, tuple(int(v) for v in net.point), 3, (200, 200, 200), -1)
         events = []
         for _ in range(6):
             events += detector.process(frame)
@@ -109,6 +111,12 @@ class TestDetectorIntegration(unittest.TestCase):
         dart, detector = self.run_throw(net, ml_min_confidence=0.3)
         self.assertEqual(dart["label"], "T20")
         self.assertIn("unsicher", detector.last_detection["tip_source"])
+
+    def test_net_point_off_the_dart_is_ignored(self):
+        net = FakeNet(self.mm_to_px(0, -103), 0.9)  # Netz zeigt auf leere Scheibe
+        dart, detector = self.run_throw(net, mark_net_point=False)
+        self.assertEqual(dart["label"], "T20")
+        self.assertIn("neben dem Pfeil", detector.last_detection["tip_source"])
 
     def test_without_net_classic(self):
         dart, _ = self.run_throw(None)

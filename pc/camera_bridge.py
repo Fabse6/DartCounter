@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 
+from dartcam import records
 from dartcam.fields import make_segment
 
 CRICKET_TARGETS = {15, 16, 17, 18, 19, 20}
@@ -34,6 +35,7 @@ class CameraBridge:
         self.service_status: dict = {}
         self.service_seen_at = 0.0
         self.last_winner = None
+        self.removed: list[dict] = []   # gelöschte Kamera-Pfeile der offenen Aufnahme (Fehlerkennungen)
 
     # ---------------------------------------------------------------- Zustand
 
@@ -46,6 +48,7 @@ class CameraBridge:
         key = self._key()
         if key != self.visit_key:
             self.darts = []
+            self.removed = []
             self.closed_by_reopen = False
             self.visit_key = key
 
@@ -119,13 +122,13 @@ class CameraBridge:
         self.update_service_status(event.get("status"))
         kind = event.get("type")
         if kind == "dart":
-            self.add_detected_dart(event.get("number"), event.get("multiplier"))
+            self.add_detected_dart(event.get("number"), event.get("multiplier"), event.get("record"))
             return None
         if kind == "takeout":
             return self.handle_takeout()
         return None
 
-    def add_detected_dart(self, number, multiplier) -> bool:
+    def add_detected_dart(self, number, multiplier, record=None) -> bool:
         self._sync()
         if not (self.feature_enabled and self.enabled and self.playable()):
             return False
@@ -136,7 +139,7 @@ class CameraBridge:
             dart = make_segment(number, multiplier)
         except (TypeError, ValueError):
             return False
-        self.darts.append({**dart, "source": "camera"})
+        self.darts.append({**dart, "source": "camera", "record": record, "detected": dart["label"]})
         return True
 
     def handle_takeout(self):
@@ -151,6 +154,7 @@ class CameraBridge:
         self.enabled = bool(enabled) and self.feature_enabled
         self._sync()
         self.darts = []
+        self.removed = []
 
     def edit(self, index: int, number, multiplier):
         """Pfeil korrigieren; index == Anzahl Pfeile fügt einen fehlenden Pfeil hinzu."""
@@ -158,9 +162,12 @@ class CameraBridge:
         dart = make_segment(number, multiplier)
         index = int(index)
         if 0 <= index < len(self.darts):
-            self.darts[index] = {**dart, "source": "edited"}
+            old = self.darts[index]
+            # Bild und ursprüngliche Erkennung behalten: daraus wird beim Eintragen ein Trainings-Label
+            self.darts[index] = {**dart, "source": "edited", "record": old.get("record"),
+                                 "detected": old.get("detected")}
         elif index == len(self.darts) and len(self.darts) < 3:
-            self.darts.append({**dart, "source": "edited"})
+            self.darts.append({**dart, "source": "edited", "record": None, "detected": None})
         else:
             raise ValueError("Ungültiger Pfeil.")
 
@@ -169,11 +176,14 @@ class CameraBridge:
         index = int(index)
         if not 0 <= index < len(self.darts):
             raise ValueError("Ungültiger Pfeil.")
-        self.darts.pop(index)
+        removed = self.darts.pop(index)
+        if removed.get("detected"):
+            self.removed.append(removed)
 
     def clear(self):
         self._sync()
         self.darts = []
+        self.removed = []
         self.closed_by_reopen = False
 
     def commit(self):
@@ -192,12 +202,31 @@ class CameraBridge:
             shots = [self._cricket_shot(d) for d in darts] or [{"target": "miss", "multiplier": 0}]
             state = self.game.update_score({"shots": shots})
 
+        self._write_labels(darts)
         self.last_winner = (state or {}).get("winner")
+        self.removed = []
         self.darts = []
         self.closed_by_reopen = False
         self.visit_key = self._key()
         self.last_commit = {"darts": darts, "key": self.visit_key}
         return state
+
+    def _write_labels(self, darts):
+        """Eingetragene Aufnahme als Trainingsdaten festhalten: was erkannt wurde und was richtig war."""
+        mode = getattr(self.game, "mode", None)
+        try:
+            for dart in darts:
+                detected, record = dart.get("detected"), dart.get("record")
+                if detected is None:
+                    records.write_label(None, None, dart["label"], "verpasst", mode)
+                elif dart["label"] == detected:
+                    records.write_label(record, detected, dart["label"], "bestätigt", mode)
+                else:
+                    records.write_label(record, detected, dart["label"], "korrigiert", mode)
+            for dart in self.removed:
+                records.write_label(dart.get("record"), dart.get("detected"), "kein Pfeil", "kein Pfeil", mode)
+        except Exception as exc:  # Labels dürfen das Spiel nie stören
+            print(f"[dartcam] Labels nicht gespeichert: {exc}")
 
     def reopen(self):
         """Letzte Kamera-Aufnahme zurücknehmen und wieder zum Korrigieren öffnen."""
